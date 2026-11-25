@@ -202,10 +202,17 @@ def _check_milliseconds(value: int, minimum: int, name: str) -> None:
         )
 
 
-def _check_enabled(value: Any) -> None:
+def _check_port(value: Any, name: str) -> None:
+    """Raises InvalidParameterValueError unless value is a whole number from 1 to 65535."""
+    # bool is an int as well, but True as port 1 is surely a mistake
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 65535:
+        raise InvalidParameterValueError(f"{name} has to be a whole number from 1 to 65535, not {value!r}")
+
+
+def _check_enabled(value: Any, name: str = "enabled") -> None:
     """Raises InvalidParameterValueError unless value is a bool: the firmware stores anything else as sent or as off."""
     if not isinstance(value, bool):
-        raise InvalidParameterValueError(f"enabled has to be a bool, not {value!r}")
+        raise InvalidParameterValueError(f"{name} has to be a bool, not {value!r}")
 
 
 def _check_block_name(name: Any, kind: str) -> None:
@@ -2558,6 +2565,13 @@ class ESP500Device(NETIODevice):
         ws_topic = "network/servers/config"
 
         self.logger.debug(f"Setting web server settings on device {self.host}")
+        # An enable that isn't a bool would pick the server by its truth
+        for name, enable in (("http_enable", http_enable), ("https_enable", https_enable)):
+            if enable is not None:
+                _check_enabled(enable, name)
+        for name, port in (("http_port", http_port), ("https_port", https_port)):
+            if port is not None:
+                _check_port(port, name)
         if http_enable is not None and http_enable == https_enable:
             raise InvalidParameterValueError(
                 f"Device {self.host} runs either HTTP or HTTPS, http_enable and https_enable can't both be "

@@ -45,6 +45,10 @@ and this project uses [PEP 440](https://peps.python.org/pep-0440/) version numbe
   as `enable`.
 - The same creates return once the device lists the new element and gives it by name, at least 1 s after the device's
   answer, and raise `CommunicationError` when it doesn't within 5 s. Firmware 5.4.0 answers a create before either.
+- `set_server_settings()` raises `InvalidParameterValueError` before reading or sending anything when `http_enable` or
+  `https_enable` isn't a bool, or a port isn't a whole number from 1 to 65535, on 5.x firmware. A port of the server
+  in use raised `NotImplementedError`, a port of the other server was sent and the device refused it, and an enable
+  that wasn't a bool chose the server by its truth. This breaks code that passes `0` or `1` as an enable.
 
 ### Added
 
@@ -112,6 +116,8 @@ and this project uses [PEP 440](https://peps.python.org/pep-0440/) version numbe
 
 ### Fixed
 
+- Connecting to a 5.x device whose WebSocket connection fails on every attempt keeps the last attempt's error as the
+  cause, such as a refused connection or a failed TLS handshake. It was an `UnboundLocalError` about `ws`.
 - `get_rules()`, `get_pabs()`, `get_watchdogs()`, `get_schedules()`, their enabled and disabled lists,
   `get_schedule_id()`, `get_schedule_names()` and `delete_schedule()` raise on a reply without its items, names or
   ids instead of returning an empty list or nothing.

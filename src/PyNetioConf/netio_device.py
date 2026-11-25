@@ -2789,7 +2789,8 @@ class NETIODevice(ABC):
         Raises
         ------
         InvalidParameterValueError
-            http_enable and https_enable are both True or both False.
+            http_enable and https_enable are both True or both False, either isn't a bool, or a port isn't a whole
+            number from 1 to 65535. Nothing is read or sent.
         NotImplementedError
             The server the device would run listens on another port than the one the device object connects on: 80
             for HTTP, 443 for HTTPS, or the port written into host. The device object can't follow it there yet.

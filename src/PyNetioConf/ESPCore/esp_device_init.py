@@ -4,7 +4,7 @@ import ssl
 from time import perf_counter, sleep
 from typing import TYPE_CHECKING, Any, Optional
 
-from ..exceptions import AuthError, InvalidParameterValueError
+from ..exceptions import AuthError, CommunicationError, InvalidParameterValueError
 from ..netio_device import NETIODevice
 from . import ws_api
 from .ws_transport import Connection, connect_device
@@ -127,6 +127,8 @@ def _try_connect_websocket(host: str, use_https: bool, try_count: int, **kwargs:
         _ssl_context, ssl_options = _setup_ssl(**kwargs)
 
     logger.debug(f"Attempting websocket connection to {host}")
+    ws: Connection | None = None
+    last_error: Exception | None = None
     for attempt in range(try_count):
         logger.debug(f"{host} websocket connection attempt {attempt + 1}/{try_count}")
         try:
@@ -142,10 +144,15 @@ def _try_connect_websocket(host: str, use_https: bool, try_count: int, **kwargs:
                     logger.debug("Couldn't establish ws connection in time, waiting to reconnect.")
                     sleep(10 - elapsed_time)
         except Exception as e:
+            last_error = e
             logger.debug(f"Connection to {host} failed on {attempt + 1}/{try_count}: {e!r}")
             sleep(1)
             continue
 
+    if ws is None:
+        raise CommunicationError(
+            f"Couldn't open a WebSocket connection to {host} in {try_count} attempts: {last_error!r}"
+        ) from last_error
     if isinstance(ws, Connection):
         logger.debug(f"Setting default timeout for {host}.")
         ws.settimeout(60)
