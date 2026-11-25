@@ -75,13 +75,16 @@ and this project uses [PEP 440](https://peps.python.org/pep-0440/) version numbe
   after a restart; firmware older than 5.0.0 raises `NotImplementedError` for them.
 - Output groups, on firmware 5.4.0 and newer: `get_output_groups()`, `get_output_group(group_id)`,
   `set_output_group(group_id, name, power_up_state, reset_delay, outputs)`, `set_output_group_id(output_id, group_id)`,
-  `set_output_group_action(group_id, action)` and `switch_output_group(group_id, state)`, with `OUTPUT_GROUP_COUNT` in
-  `constants`. Experimental until firmware 5.4.0 is released: the first call of each warns with
+  `set_output_group_action(group_id, action)`, `switch_output_group(group_id, state)`, and a group's schedule with
+  `set_output_group_schedule(group_id, schedule_id, enabled)` and `set_output_group_schedule_by_name(group_id,
+  schedule_name, enabled)`, with `OUTPUT_GROUP_COUNT` and `SCHEDULE_ID_MAX` in `constants`. Experimental until
+  firmware 5.4.0 is released: the first call of each warns with
   `experimental.ExperimentalWarning`, and the methods may change or go. Older firmware raises `FeatureNotSupported`.
   `export_config()` includes the groups as `outGroups` on 5.4.0 and newer.
 - NBUS, on firmware 5.4.0 and newer: `has_nbus()`, `get_nbus_settings()`, `set_nbus_settings(enabled, role)` with an
   `NbusRole` from `constants`, `discover_nbus_devices(timeout)`, `get_nbus_devices()`, `delete_nbus_device(device_sn)`,
-  `locate_nbus_device(device_sn)`, `set_nbus_device_order(device_sns)` and `get_nbus_mapping()`. Experimental until
+  `locate_nbus_device(device_sn)`, `set_nbus_device_order(device_sns)`, `set_nbus_device_group(device_sn, group_id)`,
+  which puts every output of a client into an output group, and `get_nbus_mapping()`. Experimental until
   firmware 5.4.0 is released, like the output groups. Older firmware raises `FeatureNotSupported`, and so does a 5.4.0
   device without NBUS for the settings and the discover.
 - On an NBUS master, the output methods take the clients' outputs, and `set_outputs_unified()` switches them too; the
@@ -116,6 +119,8 @@ and this project uses [PEP 440](https://peps.python.org/pep-0440/) version numbe
 
 ### Fixed
 
+- `get_outputs_data()` works on firmware 5.4.x, which answers with a plain list of the outputs; it raised `TypeError`.
+  It raises `CommunicationError` when the reply lacks an output of `get_outputs_list()`, an NBUS client's too.
 - Connecting to a 5.x device whose WebSocket connection fails on every attempt keeps the last attempt's error as the
   cause, such as a refused connection or a failed TLS handshake. It was an `UnboundLocalError` about `ws`.
 - `get_rules()`, `get_pabs()`, `get_watchdogs()`, `get_schedules()`, their enabled and disabled lists,

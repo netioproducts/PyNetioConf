@@ -2698,6 +2698,14 @@ class ESP500Device(NETIODevice):
         raise FeatureNotSupported("Output groups are only supported on firmware 5.4.0 and newer.")
 
     @override
+    def set_output_group_schedule(self, group_id: int, schedule_id: int, enabled: bool | None = None) -> None:
+        raise FeatureNotSupported("Output groups are only supported on firmware 5.4.0 and newer.")
+
+    @override
+    def set_output_group_schedule_by_name(self, group_id: int, schedule_name: str, enabled: bool | None = None) -> None:
+        raise FeatureNotSupported("Output groups are only supported on firmware 5.4.0 and newer.")
+
+    @override
     def has_nbus(self) -> bool:
         self.logger.debug(f"Checking for NBUS on device {self.host}, its firmware has none")
         return False
@@ -2728,6 +2736,10 @@ class ESP500Device(NETIODevice):
 
     @override
     def set_nbus_device_order(self, device_sns: list[str]) -> None:
+        raise FeatureNotSupported("NBUS is only supported on firmware 5.4.0 and newer.")
+
+    @override
+    def set_nbus_device_group(self, device_sn: str, group_id: int) -> None:
         raise FeatureNotSupported("NBUS is only supported on firmware 5.4.0 and newer.")
 
     @override

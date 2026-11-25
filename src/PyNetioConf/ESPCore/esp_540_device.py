@@ -29,6 +29,7 @@ from ..constants import (
     OUTPUT_GROUP_COUNT,
     OUTPUT_POWER_UP_INTERVAL_MIN,
     OUTPUT_RESET_DELAY_MIN,
+    SCHEDULE_ID_MAX,
     NbusRole,
     OutputAction,
     OutputPowerUpState,
@@ -45,7 +46,7 @@ from ..exceptions import (
 from ..experimental import experimental
 from ..latency import LatencyStats
 from . import ws_api
-from .esp_500_device import _check_milliseconds, _choice_value, _value_or_current
+from .esp_500_device import _check_enabled, _check_milliseconds, _choice_value, _value_or_current
 from .esp_520_device import ESP520Device
 from .ws_transport import Connection
 
@@ -224,6 +225,20 @@ class ESP540Device(ESP520Device):
         return items
 
     @override
+    def get_outputs_data(self) -> list[dict[str, Any]]:
+        ws_type = "SUBSCRIBE"
+        ws_topic = "outputs/measure"
+
+        self.logger.debug(f"Fetching outputs measurement data from device {self.host}")
+        data: Any = ws_api.send_request(self, ws_type, ws_topic)["data"]
+        # 5.4.x answers with the list itself
+        items: list[dict[str, Any]] = data if isinstance(data, list) else data["items"]
+        missing = {int(item["id"]) for item in self.get_outputs_list()} - {int(item["id"]) for item in items}
+        if missing:
+            raise CommunicationError(f"Device {self.host} sent no measurements of the outputs {sorted(missing)}")
+        return items
+
+    @override
     def get_input_list(self) -> dict[str, Any]:
         response = super().get_input_list()
         self._listed_inputs = frozenset(int(item["id"]) for item in response["items"])
@@ -369,17 +384,33 @@ class ESP540Device(ESP520Device):
                 self._check_socket_index(output_id)
                 _check_milliseconds(interval, OUTPUT_POWER_UP_INTERVAL_MIN, f"power-up interval of output {output_id}")
                 members.append({"id": output_id, "powerUpInterval": interval})
+        self.logger.debug(f"Setting output group {group_id} on device {self.host}")
+        self._set_group_config(group_id, name=name, power_up_state=state, reset_delay=reset_delay, members=members)
+
+    def _set_group_config(
+        self,
+        group_id: int,
+        name: str | None = None,
+        power_up_state: str | None = None,
+        reset_delay: int | None = None,
+        members: list[dict[str, int]] | None = None,
+        schedule_id: int | None = None,
+        is_schedule_active: bool | None = None,
+    ) -> None:
+        """Sends every field the topic table requires, the ones not given as the device has them."""
         ws_type = "SET"
         ws_topic = f"groups/id/{group_id}/config"
 
-        self.logger.debug(f"Setting output group {group_id} on device {self.host}")
+        self.logger.debug(f"Setting output group {group_id} config on device {self.host}")
         current = self.get_output_group(group_id)
         # An empty list keeps the members: the list only puts outputs in
         ws_data = {
             "name": _value_or_current(name, current, "name"),
-            "powerUpState": _value_or_current(state, current, "powerUpState"),
+            "powerUpState": _value_or_current(power_up_state, current, "powerUpState"),
             "resetDelay": _value_or_current(reset_delay, current, "resetDelay"),
-            "outputs": members,
+            "isScheduleActive": _value_or_current(is_schedule_active, current, "isScheduleActive"),
+            "scheduleId": _value_or_current(schedule_id, current, "scheduleId"),
+            "outputs": members if members is not None else [],
         }
         _ = ws_api.send_request(self, ws_type, ws_topic, ws_data)
 
@@ -415,6 +446,30 @@ class ESP540Device(ESP520Device):
     def switch_output_group(self, group_id: int, state: bool) -> None:
         self.logger.debug(f"Switching output group {group_id} {'on' if state else 'off'} on device {self.host}")
         self.set_output_group_action(group_id, OutputAction.ON if state else OutputAction.OFF)
+
+    @override
+    @experimental("output groups", "5.4.0")
+    def set_output_group_schedule(self, group_id: int, schedule_id: int, enabled: bool | None = None) -> None:
+        self._check_group_index(group_id)
+        if isinstance(schedule_id, bool) or not isinstance(schedule_id, int) or not 0 <= schedule_id <= SCHEDULE_ID_MAX:
+            raise InvalidParameterValueError(
+                f"The schedule id has to be a whole number from 0 to {SCHEDULE_ID_MAX}, not {schedule_id!r}"
+            )
+        if enabled is not None:
+            _check_enabled(enabled)
+        self.logger.debug(
+            f"Setting output group {group_id} schedule to schedule ID {schedule_id} (active={enabled}) on {self.host}"
+        )
+        self._set_group_config(group_id, schedule_id=schedule_id, is_schedule_active=enabled)
+
+    @override
+    @experimental("output groups", "5.4.0")
+    def set_output_group_schedule_by_name(self, group_id: int, schedule_name: str, enabled: bool | None = None) -> None:
+        self._check_group_index(group_id)
+        if enabled is not None:
+            _check_enabled(enabled)
+        self.logger.debug(f"Setting output group {group_id} schedule to '{schedule_name}' on {self.host}")
+        self.set_output_group_schedule(group_id, self.get_schedule_id(schedule_name), enabled)
 
     @override
     @experimental("NBUS", "5.4.0")
@@ -563,6 +618,30 @@ class ESP540Device(ESP520Device):
         self.logger.debug(f"Setting the NBUS device order to {order} on device {self.host}")
         _ = ws_api.send_request(self, ws_type, ws_topic, ws_data)
         self._forget_listed()
+
+    @override
+    @experimental("NBUS", "5.4.0")
+    def set_nbus_device_group(self, device_sn: str, group_id: int) -> None:
+        self._check_group_index(group_id, minimum=0)
+        device_sn = self._nbus_device_sn(device_sn, self._listed_nbus_devices())
+        ws_type = "SET"
+        ws_topic = "nbus/devices/setgroup"
+        ws_data = {"id": group_id, "mac": device_sn}
+
+        self.logger.debug(f"Putting the NBUS device {device_sn} into output group {group_id} on device {self.host}")
+        _ = ws_api.send_request(self, ws_type, ws_topic, ws_data)
+        # The device answers OK to a request it ignores, so the outputs' groups are read back
+        outputs = [int(item["id"]) for item in self.get_nbus_mapping() if item["deviceSN"] == device_sn]
+        groups = {int(item["id"]): int(item["groupId"]) for item in self.get_outputs_list()}
+        other = {output: groups[output] for output in outputs if groups[output] != group_id}
+        if other:
+            raise DeviceError(
+                self.host,
+                ws_type,
+                ws_topic,
+                "ConfigNotApplied",
+                f"the outputs of {device_sn} are in the groups {other}, not in {group_id}",
+            )
 
     @override
     @experimental("NBUS", "5.4.0")

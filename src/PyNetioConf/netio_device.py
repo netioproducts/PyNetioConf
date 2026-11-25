@@ -597,7 +597,8 @@ class NETIODevice(ABC):
 
         Returns
         -------
-        One dict per group: id, name and outputs, a list of {"id": <output id>, "powerUpInterval": <milliseconds>}.
+        One dict per group: id, name, outputs, a list of {"id": <output id>, "powerUpInterval": <milliseconds>}, and
+        the group's schedule as scheduleId (0 for none), scheduleName and scheduleOn.
 
         Raises
         ------
@@ -619,8 +620,9 @@ class NETIODevice(ABC):
 
         Returns
         -------
-        name, powerUpState (on, off or last), resetDelay (how long the group's short actions last, in milliseconds)
-        and outputs, a list of {"id": <output id>, "powerUpInterval": <milliseconds>}.
+        name, powerUpState (on, off or last), resetDelay (how long the group's short actions last, in milliseconds),
+        outputs, a list of {"id": <output id>, "powerUpInterval": <milliseconds>}, and the group's schedule as
+        scheduleId (0 for none) and isScheduleActive.
 
         Raises
         ------
@@ -736,6 +738,58 @@ class NETIODevice(ABC):
         ------
         InvalidParameterValueError
             The group id is outside 1 to OUTPUT_GROUP_COUNT.
+        FeatureNotSupported
+            The firmware is older than 5.4.0.
+        """
+        pass
+
+    @abstractmethod
+    def set_output_group_schedule(self, group_id: int, schedule_id: int, enabled: bool | None = None) -> None:
+        """
+        Sets an output group's schedule, which switches the group's outputs while it runs. The outputs' own schedules
+        are off while it does, and come back when it stops. Experimental: output groups came with firmware 5.4.0, which
+        isn't released yet.
+
+        Parameters
+        ----------
+        group_id: int
+            The group, 1 to OUTPUT_GROUP_COUNT.
+        schedule_id: int
+            The ID of the schedule, 0 for none.
+        enabled: bool | None
+            Whether the schedule runs. If None, keeps the current state on the device.
+
+        Raises
+        ------
+        InvalidParameterValueError
+            The group id is outside 1 to OUTPUT_GROUP_COUNT, the schedule id isn't a whole number from 0 to
+            SCHEDULE_ID_MAX, or enabled isn't a bool.
+        FeatureNotSupported
+            The firmware is older than 5.4.0.
+        """
+        pass
+
+    @abstractmethod
+    def set_output_group_schedule_by_name(self, group_id: int, schedule_name: str, enabled: bool | None = None) -> None:
+        """
+        Sets an output group's schedule by the schedule's name: set_output_group_schedule() with its ID. Experimental:
+        output groups came with firmware 5.4.0, which isn't released yet.
+
+        Parameters
+        ----------
+        group_id: int
+            The group, 1 to OUTPUT_GROUP_COUNT.
+        schedule_name: str
+            The name of the schedule.
+        enabled: bool | None
+            Whether the schedule runs. If None, keeps the current state on the device.
+
+        Raises
+        ------
+        InvalidParameterValueError
+            The group id is outside 1 to OUTPUT_GROUP_COUNT, or enabled isn't a bool.
+        ElementNotFound
+            The device has no schedule of that name.
         FeatureNotSupported
             The firmware is older than 5.4.0.
         """
@@ -916,6 +970,33 @@ class NETIODevice(ABC):
             device_sns isn't a list of strings naming every client once.
         ElementNotFound
             The master doesn't list one of the devices.
+        FeatureNotSupported
+            The firmware is older than 5.4.0.
+        """
+        pass
+
+    @abstractmethod
+    def set_nbus_device_group(self, device_sn: str, group_id: int) -> None:
+        """
+        Puts every output of a client into an output group of the master, or takes them out of every group with 0
+        (groupId in get_output_data()). The client's own groups stay. Experimental: NBUS came with firmware 5.4.0,
+        which isn't released yet.
+
+        Parameters
+        ----------
+        device_sn: str
+            The client's deviceSN, its MAC, with or without separators.
+        group_id: int
+            The group, 1 to OUTPUT_GROUP_COUNT, or 0 for no group.
+
+        Raises
+        ------
+        InvalidParameterValueError
+            device_sn isn't a string, or the group id is outside 0 to OUTPUT_GROUP_COUNT.
+        ElementNotFound
+            The master doesn't list the device.
+        DeviceError
+            With the code `ConfigNotApplied`: the device answered OK and an output of the client isn't in the group.
         FeatureNotSupported
             The firmware is older than 5.4.0.
         """

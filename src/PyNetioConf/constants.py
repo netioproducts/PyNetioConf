@@ -83,6 +83,7 @@ PAB_CONFIG_REQUIRED: dict[str, tuple[str, ...]] = {
 SCHEDULE_DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 SCHEDULE_FROM_MAX = 86399  # Seconds since midnight
 SCHEDULE_TO_MAX = 86400
+SCHEDULE_ID_MAX = 4294967295  # The topic table's limit of a scheduleId
 # A create waits this long before it reads the new element, for the device to settle after it
 BLOCK_CREATE_SETTLE = 1.0
 BLOCK_LISTED_TIMEOUT = 5  # How long a create waits for the device to list the new element

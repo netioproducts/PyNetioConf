@@ -58,6 +58,8 @@ GROUPED: dict[str, str] = {
     "set_output_group": "outputs.groups.set",
     "set_output_group_action": "outputs.groups.set_action",
     "switch_output_group": "outputs.groups.switch",
+    "set_output_group_schedule": "outputs.groups.set_schedule",
+    "set_output_group_schedule_by_name": "outputs.groups.set_schedule_by_name",
     "get_input_list": "inputs.get_all",
     "get_input_data": "inputs.get_data",
     "rename_input": "inputs.rename",
@@ -74,6 +76,7 @@ GROUPED: dict[str, str] = {
     "delete_nbus_device": "nbus.delete_device",
     "locate_nbus_device": "nbus.locate_device",
     "set_nbus_device_order": "nbus.set_device_order",
+    "set_nbus_device_group": "nbus.set_device_group",
     "get_nbus_mapping": "nbus.get_mapping",
     "get_rules": "rules.get_all",
     "get_enabled_rules": "rules.get_enabled",
@@ -245,6 +248,25 @@ class OutputGroups(_Group):
         Full documentation: `NETIODevice.switch_output_group`.
         """
         self._device.switch_output_group(group_id, state)
+
+    def set_schedule(self, group_id: int, schedule_id: int, enabled: bool | None = None) -> None:
+        """
+        Sets an output group's schedule, which switches the group's outputs while it runs. The outputs' own schedules
+        are off while it does, and come back when it stops. Experimental: output groups came with firmware 5.4.0, which
+        isn't released yet.
+
+        Full documentation: `NETIODevice.set_output_group_schedule`.
+        """
+        self._device.set_output_group_schedule(group_id, schedule_id, enabled)
+
+    def set_schedule_by_name(self, group_id: int, schedule_name: str, enabled: bool | None = None) -> None:
+        """
+        Sets an output group's schedule by the schedule's name: set_output_group_schedule() with its ID. Experimental:
+        output groups came with firmware 5.4.0, which isn't released yet.
+
+        Full documentation: `NETIODevice.set_output_group_schedule_by_name`.
+        """
+        self._device.set_output_group_schedule_by_name(group_id, schedule_name, enabled)
 
 
 class Cloud(_Group):
@@ -907,6 +929,16 @@ class Nbus(_Group):
         Full documentation: `NETIODevice.set_nbus_device_order`.
         """
         self._device.set_nbus_device_order(device_sns)
+
+    def set_device_group(self, device_sn: str, group_id: int) -> None:
+        """
+        Puts every output of a client into an output group of the master, or takes them out of every group with 0
+        (groupId in get_output_data()). The client's own groups stay. Experimental: NBUS came with firmware 5.4.0,
+        which isn't released yet.
+
+        Full documentation: `NETIODevice.set_nbus_device_group`.
+        """
+        self._device.set_nbus_device_group(device_sn, group_id)
 
     def get_mapping(self) -> list[dict[str, Any]]:
         """
