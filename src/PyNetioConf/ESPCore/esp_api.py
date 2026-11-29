@@ -17,6 +17,10 @@ logger = logging.getLogger(__name__)
 JSON_HEADERS = {"Content-Type": "application/json"}
 
 
+class NoUploadReply(CommunicationError):
+    """The connection of an upload ended without the device's reply, as when the device restarts on the upload."""
+
+
 def json_body(payload: dict[str, Any]) -> bytes:
     """A JSON request body in UTF-8. requests' json= writes \\u escapes, which the firmware's parser can't take."""
     return json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -147,6 +151,13 @@ def send_file(
     Returns
     -------
         A response from the api request in the `requests.Response` format.
+
+    Raises
+    ------
+    NoUploadReply
+        The connection ended without a reply.
+    CommunicationError
+        The device answered with an HTTP error.
     """
     try:
         protocol = "https" if fw_object.use_https else "http"
@@ -187,7 +198,13 @@ def send_file(
             response = session.post(url=netio_host, files={"file": file}, timeout=timeout, verify=False)
     except requests.exceptions.ConnectionError:
         logger.error(f"Cannot connect to device {fw_object.host}")
-        raise CommunicationError("Cannot connect to device")
+        raise NoUploadReply("Cannot connect to device")
+
+    if response.status_code >= 400:
+        raise CommunicationError(
+            f"Device {fw_object.host} refused the upload to {url_path} with HTTP {response.status_code}: "
+            f"{response.text[:200]}"
+        )
 
     try:
         response_status: str = response.json()["status"]

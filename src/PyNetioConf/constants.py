@@ -63,6 +63,7 @@ UPLOAD_CHUNK_TIMEOUT = 30  # How long a chunk waits for its reply
 UPLOAD_CHUNK_PAUSE = 0.1  # Time between two chunks
 UPLOAD_RESTART_REPLY_TIMEOUT = 30  # How long the upload before a restart waits for its reply, then takes the restart
 CONFIG_IMPORT_RESTART_TIMEOUT = 90  # How long import_config waits for the device to come back
+FIRMWARE_UPLOAD_RESTART_TIMEOUT = 180  # How long update_firmware waits after the upload for the device to come back
 
 # Output delays in milliseconds, as the web interface takes them. It allows 4294967296 too, which doesn't fit the
 # device's 32-bit value

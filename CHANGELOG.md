@@ -123,6 +123,12 @@ and this project uses [PEP 440](https://peps.python.org/pep-0440/) version numbe
   device restarted later than 5 s after the request. The constant `DEVICE_RESET_GRACE_PERIOD` is gone.
 - The waits for the restart after `set_server_settings()` and `import_config()` grow on Wi-Fi, over HTTPS and with a
   slow device, as the pauses between requests do.
+- `update_firmware()` waits until the device has restarted, up to 180 s after the upload, instead of a fixed 20 to
+  100 s, and raises `CommunicationError` when it doesn't. It logs the firmware before and after, with a warning when
+  they are the same.
+- On firmware 5.0.x and 5.1.x an upload the device answers with an HTTP error raises `CommunicationError` with the
+  status and the answer. `update_firmware()` returned the device on its old firmware when the device refused the
+  package, and `import_config()` waited for a restart after a refused import.
 - `get_outputs_data()` works on firmware 5.4.x, which answers with a plain list of the outputs; it raised `TypeError`.
   It raises `CommunicationError` when the reply lacks an output of `get_outputs_list()`, an NBUS client's too.
 - Connecting to a 5.x device whose WebSocket connection fails on every attempt keeps the last attempt's error as the

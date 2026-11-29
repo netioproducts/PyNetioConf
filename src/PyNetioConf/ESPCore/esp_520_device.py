@@ -9,7 +9,7 @@ import os
 import sys
 from collections import deque
 from pathlib import Path
-from time import perf_counter, sleep, time
+from time import perf_counter, time
 
 from ..constants import (
     DEFAULT_KEEP_ALIVE_QUEUE_LEN,
@@ -277,62 +277,13 @@ class ESP520Device(ESP500Device):
             self._ka_thread.cancel()
             self._ka_thread.join()
 
-        pre_reconnect_wait = 20
-        # TODO: Implement supported_features
-        try:
-            if self.supported_features["wifi"] == "yes":
-                wifi_settings = self.get_wifi_settings()
-                if wifi_settings["mode"] == "client" and wifi_settings["client"]["status"] == "Connected":
-                    pre_reconnect_wait = 50
-                    self.logger.debug("Increased wait time after fimrware update due to active Wi-Fi connection.")
-        except KeyError:
-            pre_reconnect_wait = 100
-
-        # TODO: Checnk connectivity
-        # if esp_api.check_connectivity(self) > (pre_reconnect_wait / 10.0):
-        #     pre_reconnect_wait = pre_reconnect_wait * 2
-        #     self.logger.debug(
-        #         "Increased wait time after firmware update due to poor connection quality."
-        #     )
-
+        before = self._firmware_running()
+        self.logger.debug(f"Uploading firmware to device {self.host}")
+        requested = perf_counter()
         upload_id = ws_api.send_request(self, ws_type, ws_topic, ws_data)["data"]["uploadId"]
         ws_api.upload_file(self, file, upload_id, last_reply_timeout=UPLOAD_RESTART_REPLY_TIMEOUT)
-        self.logger.debug(f"Uploaded firmware, device {self.host} might be unresponsive for a while.")
-
-        # TODO: Sophisticated
-        pre_reconnect_wait = 30
-        sleep(pre_reconnect_wait)
-
-        self.logger.debug(
-            f"Retrying connection to device {self.host} after updating firmware to new version, the device class is "
-            "now going to update."
-        )
-
-        # TODO: Check connectivity for new FW
-        # device_response_time = esp_api.check_connectivity(self)
-        # retry_limit = 3 if device_response_time == -1 else 0
-        # for _ in range(0, retry_limit):
-        #     device_response_time = esp_api.check_connectivity(self)
-        #
-        # if device_response_time == -1:
-        #     raise CommunicationError(
-        #         "Device couldn't establish connection after firmware update."
-        #     )
-
-        updated_instance = None
-        if isinstance(self.netio_manager, NetioManager):
-            updated_instance = self.netio_manager.update_device(self, ws_expected=True)
-
-        if isinstance(updated_instance, NETIODevice):
-            self.logger.info(
-                f"The device has updated to {updated_instance.get_version_detailed()}, the device object is now of "
-                f"the {type(updated_instance)} class, check documentation for supported features and changes."
-            )
-
-        if not updated_instance:
-            raise CommunicationError("Coudln't get updated instance.")
-
-        return updated_instance
+        self.logger.debug(f"Uploaded firmware to device {self.host}")
+        return self._device_after_firmware_upload(requested, before)
 
     @override
     def import_config(self, file: str | os.PathLike[str] | io.BufferedIOBase | io.TextIOBase, **kwargs: Any):

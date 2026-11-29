@@ -53,6 +53,7 @@ from ..constants import (
     FIRMWARE_LIST_LOCK_TIMEOUT,
     FIRMWARE_LIST_SETTLE,
     FIRMWARE_LIST_TIMEOUT,
+    FIRMWARE_UPLOAD_RESTART_TIMEOUT,
     LOAD_DEFAULTS_GRACE_PERIOD,
     LOAD_DEFAULTS_RETRY_INTERVAL,
     LOAD_DEFAULTS_SETTLE_UPTIME,
@@ -1990,7 +1991,7 @@ class ESP500Device(NETIODevice):
         requested = perf_counter()
         try:
             _ = esp_api.send_file(self, upload_path, encoded_data, timeout=UPLOAD_RESTART_REPLY_TIMEOUT)
-        except (requests.exceptions.Timeout, CommunicationError) as e:
+        except (requests.exceptions.Timeout, esp_api.NoUploadReply) as e:
             # 5.1.3 restarts without replying
             self.logger.debug(f"Device {self.host} didn't reply to the import ({type(e).__name__}), it is restarting")
         self._log_in_after_import(requested, **kwargs)
@@ -2026,48 +2027,51 @@ class ESP500Device(NETIODevice):
             self._ka_thread.cancel()
             self._ka_thread.join()
 
-        pre_reconnect_wait = 20
-        if self.supported_features["wifi"] == "yes":
-            wifi_settings = self.get_wifi_settings()
-            if wifi_settings["mode"] == "client" and wifi_settings["client"]["status"] == "Connected":
-                pre_reconnect_wait = 50
-                self.logger.debug("Increased wait time after fimrware update due to active Wi-Fi connection.")
-
-        if esp_api.check_connectivity(self) > (pre_reconnect_wait / 10.0):
-            pre_reconnect_wait = pre_reconnect_wait * 2
-            self.logger.debug("Increased wait time after firmware update due to poor connection quality.")
-
+        before = self._firmware_running()
         self.logger.debug(f"Uploading firmware to device {self.host}")
+        requested = perf_counter()
         # The device closes this session after replying and restarts when the upload ends
         upload_path = ws_api.send_request(self, ws_type, ws_topic, ws_data)["data"]["uploadPath"]
         _ = esp_api.send_file(self, upload_path, file)
-        self.logger.debug(
-            f"Uploaded firmware {getattr(file, 'name', 'in-memory file')}, device {self.host} might be unresponsive "
-            "for a while."
+        self.logger.debug(f"Uploaded firmware {getattr(file, 'name', 'in-memory file')} to device {self.host}")
+        return self._device_after_firmware_upload(requested, before)
+
+    def _firmware_running(self) -> str:
+        """The firmware's version and revision, to compare before and after an update."""
+        info = self.get_system_info()
+        return f"{info['fwVersion']} (rev. {info['fwRevision']})"
+
+    def _device_after_firmware_upload(self, requested: float, before: str) -> NETIODevice:
+        """
+        Waits until the device has restarted on a firmware upload and returns its new device object. requested is the
+        perf_counter() time the upload started, before the _firmware_running() from before it.
+
+        Raises
+        ------
+        CommunicationError
+            The device didn't restart, or didn't come back, within FIRMWARE_UPLOAD_RESTART_TIMEOUT seconds after the
+            upload ended.
+        """
+        if not isinstance(self.netio_manager, NetioManager):
+            raise CommunicationError(f"Device {self.host} has no NetioManager to create its device object")
+        # The device restarts on its own, this connection ends with it
+        ws_api.close_connection(self.ws, graceful=False)
+        self.ws = None
+        self._log_in_after_restart(
+            requested,
+            FIRMWARE_UPLOAD_RESTART_TIMEOUT + perf_counter() - requested,
+            "from the firmware update",
+            "the firmware upload started",
         )
-
-        sleep(pre_reconnect_wait)
-
-        self.logger.debug(
-            f"Retrying connection to device {self.host} after updating firmware to "
-            f"{getattr(file, 'name', 'in-memory file')}."
-        )
-        device_response_time = esp_api.check_connectivity(self)
-        retry_limit = 3 if device_response_time == -1 else 0
-        for _ in range(0, retry_limit):
-            device_response_time = esp_api.check_connectivity(self)
-
-        if device_response_time == -1:
-            raise CommunicationError("Device couldn't establish connection after firmware update.")
-
-        updated_instance = None
-        if isinstance(self.netio_manager, NetioManager):
-            updated_instance = self.netio_manager.update_device(self, ws_expected=True)
-
-        if not updated_instance:
-            raise CommunicationError("Coudln't get updated instance.")
-
-        return updated_instance
+        # The new object logs in for itself
+        self.logout()
+        updated = self.netio_manager.update_device(self, ws_expected=True)
+        after = f"{updated.get_version_detailed()} (rev. {updated.get_version_revision()})"
+        if after == before:
+            self.logger.warning(f"Device {self.host} runs firmware {after} as before the update")
+        else:
+            self.logger.info(f"Device {self.host} runs firmware {after}, it ran {before}")
+        return updated
 
     def get_features(self) -> dict[str, Any]:
         self.logger.debug(f"Fetching supported features from device {self.host}")
@@ -2641,7 +2645,7 @@ class ESP500Device(NETIODevice):
                 continue
             # Without a restart since the request, the uptime is at least the time since then, less up to 1 s because
             # the device counts whole seconds
-            if self.get_uptime() < perf_counter() - requested - 1:
+            if self._uptime_on_any_firmware() < perf_counter() - requested - 1:
                 self.logger.info(f"Device {self.host} is back {back}")
                 return
             # This login reached the device before it restarted
@@ -2649,6 +2653,18 @@ class ESP500Device(NETIODevice):
             last_error = None
         detail = f"last login attempt: {last_error}" if last_error else "it hadn't restarted"
         raise CommunicationError(f"Device {self.host} wasn't back {back} {timeout:.0f} seconds after {cause}, {detail}")
+
+    def _uptime_on_any_firmware(self) -> int:
+        """
+        The uptime, read with a SUBSCRIBE as every 5.x firmware answers it: after a firmware update the device can run
+        a version that reads another way than this object does.
+        """
+        ws_type = "SUBSCRIBE"
+        ws_topic = "system/uptime"
+        uptime = int(ws_api._raw_request(self, ws_type, ws_topic)["data"]["uptime"])
+        ws_type = "UNSUBSCRIBE"
+        _ = ws_api._raw_request(self, ws_type, ws_topic)
+        return uptime
 
     @override
     def get_global_measurement(self) -> dict[str, Any]:
