@@ -295,7 +295,27 @@ def initialize_esp(
                     ssl_options=ssl_options,
                 )
                 return netio_device
-            elif int(minor) >= 2:
+            elif int(minor) == 3:
+                from .esp_530_device import ESP530Device
+
+                netio_device = ESP530Device(
+                    host,
+                    username,
+                    password,
+                    "",
+                    "",
+                    keep_alive,
+                    netio_manager,
+                    use_https,
+                    ws_connection=ws,
+                    ws_req_id=ws_req_id,
+                    is_ws_auth=True if ws is not None else False,
+                    ws_helo_data=hello_response,
+                    device_version=(int(version), int(minor), int(patch)),
+                    ssl_options=ssl_options,
+                )
+                return netio_device
+            elif int(minor) == 2:
                 from .esp_520_device import ESP520Device
 
                 netio_device = ESP520Device(

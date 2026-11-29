@@ -105,6 +105,11 @@ MQTT_LOG_TYPES = ("MQTT", "Variable parser")  # The log entries that say why a c
 
 # Key and certificate uploads for HTTPS and MQTT (5.x): PEM files
 PEM_FILE_MAX = 8192  # Bytes, the web interface's limit; the firmware has none
+
+# set_system_settings: the firmware's limits
+DEVICE_NAME_MAX = 64  # Characters of the device name
+RESTART_PERIOD_MIN = 10  # Minutes of the periodic restart's period
+RESTART_PERIOD_MAX = 4294967295
 PEM_CERTIFICATE = ("CERTIFICATE",)  # The PEM blocks a certificate file holds
 PEM_PRIVATE_KEY = ("PRIVATE KEY", "EC PRIVATE KEY", "RSA PRIVATE KEY")  # The unencrypted keys the firmware reads
 PEM_KEY_EXTRAS = ("EC PARAMETERS",)  # Blocks a key file may hold besides its key

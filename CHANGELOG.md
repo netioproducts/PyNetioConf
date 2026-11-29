@@ -9,6 +9,8 @@ and this project uses [PEP 440](https://peps.python.org/pep-0440/) version numbe
 
 ### Changed
 
+- A device on firmware 5.3.x gets an `ESP530Device`, a new class between `ESP520Device`, which now serves 5.2.x
+  alone, and `ESP540Device`. It is an `ESP520Device` by inheritance; code that compares the exact class breaks.
 - `get_firmware_updates_list()`, `is_update_available()` and `update_firmware_online()` follow the device's
   `system/lock` by the events it sends instead of reading it five times a second. A check for updates sends about
   half the requests: 13 instead of 27 on 5.4.0, about 20 instead of 35 to 50 on 5.1.3.
@@ -53,6 +55,12 @@ and this project uses [PEP 440](https://peps.python.org/pep-0440/) version numbe
   `switch_output_group()`, `set_cloud_state()` and `set_user_privilege()` raise `InvalidParameterValueError` before
   sending anything for a state that isn't a bool. They took any value by its truth, so `set_output(4, "off")`
   switched the output on. This breaks code that passes `0`, `1` or a string as a state.
+- `set_system_settings()`, and with it `rename_device()` and `set_periodic_restart()`, raises
+  `InvalidParameterValueError` before reading or sending anything, on 5.x firmware, for a device name that isn't a
+  string of 1 to 64 characters, a `periodic_restart` or `syslog_enable` that isn't a bool, a restart period that isn't
+  a whole number of 10 to 4294967295 minutes, and a syslog server that is neither an IPv4 address nor empty. They
+  were sent as given. This breaks code that sets a restart period below 10 minutes or a hostname as the syslog server.
+  The new constants are `DEVICE_NAME_MAX`, `RESTART_PERIOD_MIN` and `RESTART_PERIOD_MAX`.
 
 ### Added
 

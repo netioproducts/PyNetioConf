@@ -1191,7 +1191,7 @@ class NETIODevice(ABC):
         Parameters
         ----------
         device_name : str
-            The desired name of the device.
+            The desired name of the device, 1 to 64 characters on 5.x firmware.
         port : int
             The port on which the device communication will run.
             Note: on 5.0.0+ firmware the port is set with set_server_settings, so this argument is ignored and a
@@ -1199,19 +1199,20 @@ class NETIODevice(ABC):
         periodic_restart : bool
             Toggle for the periodic restart feature.
         restart_period : int
-            The period at which the device will restart. Can be changed regardless of periodic restart being toggled
-            on or off.
+            The period at which the device will restart, in minutes, 10 to 4294967295 on 5.x firmware. Can be changed
+            regardless of periodic restart being toggled on or off.
         syslog_enable : bool
             Toggle for sending the device's log to a syslog server. On 5.x firmware a syslog change is stored at once
             but takes effect only after a restart.
         syslog_server : str
-            The address of the syslog server.
+            The address of the syslog server: an IPv4 address, or empty, on 5.x firmware, which takes no hostname.
         syslog_port : int
             The UDP port of the syslog server, 1 to 65535.
 
-        Returns
-        -------
-
+        Raises
+        ------
+        InvalidParameterValueError
+            A value is of the wrong type or outside these limits (5.x firmware). Nothing is read or sent.
         """
         pass
 

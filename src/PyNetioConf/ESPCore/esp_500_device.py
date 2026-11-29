@@ -5,6 +5,7 @@ Implementation specifics for ESP devices with the firmware 5.0.x.
 import atexit
 import base64
 import io
+import ipaddress
 import json
 import os
 import re
@@ -47,6 +48,7 @@ from ..constants import (
     DEFAULT_PASSWORD,
     DEFAULT_REQUEST_QUEUE_LEN,
     DEFAULT_USERNAME,
+    DEVICE_NAME_MAX,
     EVENT_QUEUE_LEN,
     FIRMWARE_LIST_CACHE_TIME,
     FIRMWARE_LIST_INTERVAL,
@@ -82,6 +84,8 @@ from ..constants import (
     PEM_FILE_MAX,
     PEM_KEY_EXTRAS,
     PEM_PRIVATE_KEY,
+    RESTART_PERIOD_MAX,
+    RESTART_PERIOD_MIN,
     RULE_CONFIG_REQUIRED,
     SCHEDULE_DAYS,
     SCHEDULE_FROM_MAX,
@@ -208,6 +212,20 @@ def _check_port(value: Any, name: str) -> None:
     # bool is an int as well, but True as port 1 is surely a mistake
     if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 65535:
         raise InvalidParameterValueError(f"{name} has to be a whole number from 1 to 65535, not {value!r}")
+
+
+def _check_syslog_server(value: Any) -> None:
+    """Raises InvalidParameterValueError unless value is an IPv4 address or empty: the firmware takes no hostname."""
+    if isinstance(value, str) and not value:
+        return
+    try:
+        if not isinstance(value, str):
+            raise ValueError
+        _ = ipaddress.IPv4Address(value)
+    except ValueError:
+        raise InvalidParameterValueError(
+            f"The syslog server has to be an IPv4 address such as 192.168.1.10, or empty, not {value!r}"
+        ) from None
 
 
 def _check_enabled(value: Any, name: str = "enabled") -> None:
@@ -2252,14 +2270,28 @@ class ESP500Device(NETIODevice):
                 "on 5.0.0+ firmware and was not changed, "
                 "use set_server_settings to change it"
             )
-        if syslog_server is not None and not isinstance(syslog_server, str):
-            raise InvalidParameterValueError(f"The syslog server must be a string, got {syslog_server!r}")
-        if syslog_port is not None and (
-            isinstance(syslog_port, bool) or not isinstance(syslog_port, int) or not 1 <= syslog_port <= 65535
+        if device_name is not None and (
+            not isinstance(device_name, str) or not 1 <= len(device_name) <= DEVICE_NAME_MAX
         ):
             raise InvalidParameterValueError(
-                f"The syslog port must be a whole number from 1 to 65535, got {syslog_port!r}"
+                f"The device name has to be a string of 1 to {DEVICE_NAME_MAX} characters, not {device_name!r}"
             )
+        for name, enable in (("periodic_restart", periodic_restart), ("syslog_enable", syslog_enable)):
+            if enable is not None:
+                _check_enabled(enable, name)
+        if restart_period is not None and (
+            isinstance(restart_period, bool)
+            or not isinstance(restart_period, int)
+            or not RESTART_PERIOD_MIN <= restart_period <= RESTART_PERIOD_MAX
+        ):
+            raise InvalidParameterValueError(
+                f"The restart period is in minutes and has to be a whole number from {RESTART_PERIOD_MIN} to "
+                f"{RESTART_PERIOD_MAX}, not {restart_period!r}"
+            )
+        if syslog_server is not None:
+            _check_syslog_server(syslog_server)
+        if syslog_port is not None:
+            _check_port(syslog_port, "syslog_port")
         cfg_res = ws_api.send_request(self, ws_type, ws_topic)
         cfg_data = self._require_config(cfg_res.get("data", {}), "system")
         if device_name is not None:

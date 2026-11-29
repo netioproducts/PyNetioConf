@@ -47,17 +47,17 @@ from ..experimental import experimental
 from ..latency import LatencyStats
 from . import ws_api
 from .esp_500_device import _check_enabled, _check_milliseconds, _choice_value, _value_or_current
-from .esp_520_device import ESP520Device
+from .esp_530_device import ESP530Device
 from .ws_transport import Connection
 
 
-class ESP540Device(ESP520Device):
+class ESP540Device(ESP530Device):
     """
     A class to control ESP devices with the firmware 5.4.x and newer.
     """
 
     # NBUS and the output groups came with 5.4.0
-    _export_groups: tuple[str, ...] = (*ESP520Device._export_groups, "nbus", "outGroups")
+    _export_groups: tuple[str, ...] = (*ESP530Device._export_groups, "nbus", "outGroups")
 
     @override
     def __init__(
