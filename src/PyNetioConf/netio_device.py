@@ -1098,7 +1098,7 @@ class NETIODevice(ABC):
     def import_config(self, file: str | os.PathLike[str] | io.BufferedIOBase | io.TextIOBase, **kwargs: Any) -> None:
         """
         Import configuration to the device from a JSON file. On 5.x the device restarts with it, and the method logs in
-        again once it is back, over HTTPS or HTTP as the configuration sets the web server.
+        again once it is back, over HTTPS or HTTP and on the port the configuration sets the web server to.
 
         Parameters
         ----------
@@ -1112,8 +1112,6 @@ class NETIODevice(ABC):
         ------
         CommunicationError
             The device wasn't back within CONFIG_IMPORT_RESTART_TIMEOUT seconds (5.x).
-        NotImplementedError
-            The configuration moves the web server off the port the device object connects on (5.x). Nothing is sent.
         FeatureNotSupported
             On firmware 5.0.x and 5.1.x over HTTPS, which take the upload over HTTP only. Nothing is sent.
         """
@@ -2783,7 +2781,7 @@ class NETIODevice(ABC):
 
         The network settings are reset too. A device that had a static IP address can come back at another address,
         and logging back in then fails. The device comes back with its HTTP server on port 80 and HTTPS switched off,
-        so a device object connected over HTTPS switches to HTTP. One connected on another port can't follow.
+        so a device object connected over HTTPS or on another port switches to HTTP on port 80.
 
         Raises
         ------
@@ -2875,8 +2873,9 @@ class NETIODevice(ABC):
         enabling one disables the other. Arguments left at None keep the device's current values.
 
         Any change restarts the device. This method waits until the device is back and logs in again, over HTTPS after
-        a switch to HTTPS and over HTTP after a switch back, which takes 15 to 25 seconds. Settings the device already
-        has aren't sent, so they don't restart it.
+        a switch to HTTPS and over HTTP after a switch back, and on the new port after a change of the port of the
+        server in use, which takes 15 to 25 seconds. The device object keeps that scheme and port (use_https, port).
+        Settings the device already has aren't sent, so they don't restart it.
 
         Parameters
         ----------
@@ -2894,10 +2893,6 @@ class NETIODevice(ABC):
         InvalidParameterValueError
             http_enable and https_enable are both True or both False, either isn't a bool, or a port isn't a whole
             number from 1 to 65535. Nothing is read or sent.
-        NotImplementedError
-            The server the device would run listens on another port than the one the device object connects on: 80
-            for HTTP, 443 for HTTPS, or the port given to init_device(). The device object can't follow it there yet.
-            Nothing is sent.
         UnauthorizedError
             The device refused the change for the logged-in user.
         DeviceError

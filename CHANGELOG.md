@@ -73,6 +73,10 @@ and this project uses [PEP 440](https://peps.python.org/pep-0440/) version numbe
   (HTTPS). The device object keeps it as `port` and uses it for the WebSocket and for every HTTP request and upload.
   A `host` that holds a port, a scheme or a path raises `InvalidParameterValueError`; `192.168.1.10:8080` as host
   worked for the WebSocket before, which breaks code that passed it.
+- `set_server_settings()` and `import_config()` follow a change of the port of the web server the device runs: the
+  device object logs in on the new port and keeps it in `port`. They raised `NotImplementedError` before sending
+  anything, which breaks code that relied on that. `load_defaults()` puts a device object that was connected on
+  another port back on port 80.
 - The device's methods are also available in groups: `device.outputs.set(1, True)` for `device.set_output(1, True)`,
   `device.rules.create(...)`, `device.protocols.mqtt.set_state(...)`. The groups are `outputs` (with `outputs.groups`),
   `inputs`, `measurement`, `nbus`, `rules`, `watchdogs`, `pabs`, `schedules`, `users`, `network`, `system`, `firmware`
@@ -151,8 +155,7 @@ and this project uses [PEP 440](https://peps.python.org/pep-0440/) version numbe
   status and the answer. `update_firmware()` returned the device on its old firmware when the device refused the
   package, and `import_config()` waited for a restart after a refused import.
 - `import_config()` follows a configuration that switches the web server between HTTP and HTTPS: it logs in over the
-  new scheme, where it failed or left the device object on the old one. A configuration that moves the web server to
-  another port than the device object connects on raises `NotImplementedError` before anything is sent.
+  new scheme, where it failed or left the device object on the old one.
 - `get_firmware_updates_list()`, `is_update_available()` and `update_firmware_online()` name an offer the device
   lists without its version or other fields, such as "lists Firmware 5.3.3 without version, releaseNoteEn". They
   said the device got no answer from the update server.

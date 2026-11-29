@@ -217,6 +217,11 @@ def _check_port(value: Any, name: str) -> None:
         raise InvalidParameterValueError(f"{name} has to be a whole number from 1 to 65535, not {value!r}")
 
 
+def _own_port(use_https: bool, port: int) -> int | None:
+    """The port as a device object keeps it: None when it is the scheme's own one, 443 or 80."""
+    return None if port == (443 if use_https else 80) else port
+
+
 def _check_syslog_server(value: Any) -> None:
     """Raises InvalidParameterValueError unless value is an IPv4 address or empty: the firmware takes no hostname."""
     if isinstance(value, str) and not value:
@@ -2006,7 +2011,7 @@ class ESP500Device(NETIODevice):
         if "can_alter_settings" not in self.user_permissions:
             raise PermissionError("You don't have permission to alter settings on this device.")
         self._check_upload_over_http("A configuration import")
-        use_https = self._web_server_after_import(data)
+        web_server = self._web_server_after_import(data)
         if self._ka_thread:
             self._ka_thread.cancel()
             self._ka_thread.join()
@@ -2020,7 +2025,7 @@ class ESP500Device(NETIODevice):
         except (requests.exceptions.Timeout, esp_api.NoUploadReply) as e:
             # 5.1.3 restarts without replying
             self.logger.debug(f"Device {self.host} didn't reply to the import ({type(e).__name__}), it is restarting")
-        self._log_in_after_import(requested, use_https, **kwargs)
+        self._log_in_after_import(requested, web_server, **kwargs)
 
     def _check_upload_over_http(self, what: str) -> None:
         """Raises FeatureNotSupported over HTTPS: firmware 5.1.x takes these uploads over HTTP only."""
@@ -2030,15 +2035,12 @@ class ESP500Device(NETIODevice):
                 f"{self.host} to HTTP with set_server_settings() first."
             )
 
-    def _web_server_after_import(self, data: dict[str, Any]) -> bool:
+    def _web_server_after_import(self, data: dict[str, Any]) -> tuple[bool, int | None]:
         """
-        Whether the device's web server runs HTTPS once it has imported the configuration data: what the configuration's
-        servers say when they enable exactly one of HTTP and HTTPS, else the scheme in use.
-
-        Raises
-        ------
-        NotImplementedError
-            The configuration moves that server off the port the device object connects on.
+        The web server the device runs once it has imported the configuration data: whether it is the HTTPS one, which
+        is what the configuration's servers say when they enable exactly one of HTTP and HTTPS, else the scheme in use,
+        and its port, None for the scheme's own one. A configuration without a usable port for that server keeps the
+        port the device has for it.
         """
         servers: Any = data
         for key in self._config_servers_path:
@@ -2053,42 +2055,39 @@ class ESP500Device(NETIODevice):
         if enables in ({"httpd": True, "https": False}, {"httpd": False, "https": True}):
             use_https = bool(enables["https"])
         name = "https" if use_https else "httpd"
-        connection_port = self.port or (443 if use_https else 80)
-        if name in named and "port" in named[name] and named[name]["port"] != connection_port:
-            raise NotImplementedError(
-                f"The device object connects to {self.host} on port {connection_port}, PyNetioConf can't follow the "
-                f"{'HTTPS' if use_https else 'HTTP'} server to port {named[name]['port']} of the configuration yet."
-            )
-        return use_https
+        if name in named and "port" in named[name]:
+            port: Any = named[name]["port"]
+            if isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= 65535:
+                return use_https, _own_port(use_https, port)
+        if use_https == self.use_https:
+            return use_https, self.port
+        # The configuration switches the server without giving its port
+        current = self._require_config(self.get_server_settings(), "web server")
+        return use_https, _own_port(use_https, current["httpsPort" if use_https else "httpPort"])
 
-    def _log_in_after_import(self, requested: float, use_https: bool, **kwargs: Any) -> None:
+    def _log_in_after_import(self, requested: float, web_server: tuple[bool, int | None], **kwargs: Any) -> None:
         """
-        Logs in again once the device has restarted with the imported configuration, over HTTPS when use_https, with the
-        username and password keywords when given. login=False skips the login. requested is the perf_counter() time
-        the upload started.
+        Logs in again once the device has restarted with the imported configuration, on the web_server that
+        _web_server_after_import() gave, with the username and password keywords when given. login=False skips the
+        login. requested is the perf_counter() time the upload started.
         """
         # The device restarts on its own, this connection ends with it
         ws_api.close_connection(self.ws, graceful=False)
         self.ws = None
-        if use_https and not self.use_https:
-            from urllib3 import disable_warnings
-            from urllib3.exceptions import InsecureRequestWarning
-
-            disable_warnings(category=InsecureRequestWarning)
-        previous = self.use_https
-        self.use_https = use_https
+        use_https, port = web_server
         if not kwargs.get("login", True):
+            self.use_https, self.port = use_https, port
             return
         self.username = kwargs.get("username", self.username)
         self.password = kwargs.get("password", self.password)
-        try:
-            self._log_in_after_restart(
-                requested, CONFIG_IMPORT_RESTART_TIMEOUT, "with the imported configuration", "the configuration import"
-            )
-        except CommunicationError:
-            # A device that didn't take the import still runs the server it had
-            self.use_https = previous
-            raise
+        self._follow_web_server(
+            requested,
+            use_https,
+            port,
+            CONFIG_IMPORT_RESTART_TIMEOUT,
+            "with the imported configuration",
+            "the configuration import",
+        )
 
     @override
     def update_firmware(self, file: str | os.PathLike[str] | io.BufferedIOBase) -> NETIODevice:
@@ -2538,6 +2537,7 @@ class ESP500Device(NETIODevice):
         # The default network settings run the HTTP server on port 80 and switch HTTPS off. Logins over HTTP fail until
         # the restart, which the wait counts as the device going down.
         self.use_https = False
+        self.port = None
         self._log_in_after_defaults(requested)
 
     def _log_in_after_defaults(self, requested: float) -> None:
@@ -2712,13 +2712,7 @@ class ESP500Device(NETIODevice):
             return
 
         scheme = "HTTPS" if use_https else "HTTP"
-        server_port = ws_data["httpsPort"] if use_https else ws_data["httpPort"]
-        connection_port = self.port or (443 if use_https else 80)
-        if server_port != connection_port:
-            raise NotImplementedError(
-                f"The device object connects to {self.host} on port {connection_port}, PyNetioConf can't follow the "
-                f"{scheme} server to port {server_port} yet."
-            )
+        server_port: int = ws_data["httpsPort"] if use_https else ws_data["httpPort"]
 
         # The keep-alive would log in again while the device restarts
         if self._ka_thread:
@@ -2729,15 +2723,35 @@ class ESP500Device(NETIODevice):
         # The device restarts on its own, this connection ends with it
         ws_api.close_connection(self.ws, graceful=False)
         self.ws = None
+        self._follow_web_server(
+            requested,
+            use_https,
+            _own_port(use_https, server_port),
+            WEB_SERVER_RESTART_TIMEOUT,
+            f"with its {scheme} server on port {server_port}",
+            "the change of its web server settings",
+        )
+
+    def _follow_web_server(
+        self, requested: float, use_https: bool, port: int | None, timeout: float, back: str, cause: str
+    ) -> None:
+        """
+        Points the device object at the web server the device runs after a restart, HTTPS or HTTP on port, None for the
+        scheme's own one, and logs in there once the device is back (_log_in_after_restart). A device that isn't back
+        in time still runs the server it had, so the object goes back to that one.
+        """
         if use_https and not self.use_https:
             from urllib3 import disable_warnings
             from urllib3.exceptions import InsecureRequestWarning
 
             disable_warnings(category=InsecureRequestWarning)
-        self.use_https = use_https
-        self._log_in_after_restart(
-            requested, WEB_SERVER_RESTART_TIMEOUT, f"with its {scheme} server", "the change of its web server settings"
-        )
+        previous = (self.use_https, self.port)
+        self.use_https, self.port = use_https, port
+        try:
+            self._log_in_after_restart(requested, timeout, back, cause)
+        except CommunicationError:
+            self.use_https, self.port = previous
+            raise
 
     def _log_in_after_restart(self, requested: float, timeout: float, back: str, cause: str) -> None:
         """
