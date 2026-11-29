@@ -132,6 +132,9 @@ and this project uses [PEP 440](https://peps.python.org/pep-0440/) version numbe
 - `import_config()` follows a configuration that switches the web server between HTTP and HTTPS: it logs in over the
   new scheme, where it failed or left the device object on the old one. A configuration that moves the web server to
   another port than the device object connects on raises `NotImplementedError` before anything is sent.
+- `get_firmware_updates_list()`, `is_update_available()` and `update_firmware_online()` name an offer the device
+  lists without its version or other fields, such as "lists Firmware 5.3.3 without version, releaseNoteEn". They
+  said the device got no answer from the update server.
 - On firmware 5.0.x and 5.1.x, which take uploads over HTTP only, `import_config()` and `update_firmware()` raise
   `FeatureNotSupported` over HTTPS before anything is sent. The import waited 90 s for a restart that didn't come, and
   the update failed with "Cannot connect to device".

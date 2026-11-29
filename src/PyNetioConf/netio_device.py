@@ -2932,8 +2932,8 @@ class NETIODevice(ABC):
         Raises
         ------
         CommunicationError
-            The device got no answer from the update server, or none within FIRMWARE_LIST_TIMEOUT seconds (5.x
-            firmware).
+            The device got no answer from the update server, none within FIRMWARE_LIST_TIMEOUT seconds, or lists an
+            offer without its version or links, which the message names (5.x firmware).
         FeatureNotSupported
             The firmware is older than 5.1.0. There the NETIO Cloud starts online updates, and the device can't check
             for them itself.

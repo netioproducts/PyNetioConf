@@ -2939,6 +2939,14 @@ class ESP500Device(NETIODevice):
             if unlocked_at is not None and perf_counter() - unlocked_at >= FIRMWARE_LIST_SETTLE:
                 if complete:
                     return items
+                # An offer with a name is the server's answer; without its other fields it can't be installed
+                partial = [
+                    f"{item['name']} without {', '.join(field for field in fields if field not in item)}"
+                    for item in items
+                    if "name" in item and item["name"] and any(field not in item for field in fields)
+                ]
+                if partial:
+                    raise CommunicationError(f"Device {self.host} lists {'; '.join(partial)}")
                 raise CommunicationError(
                     f"Device {self.host} finished asking the firmware update server without getting an answer"
                 )
