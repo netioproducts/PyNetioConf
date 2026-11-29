@@ -2740,11 +2740,17 @@ class NETIODevice(ABC):
         ntp_enabled: bool | None
             Whether the device synchronises its clock with an NTP server.
         ntp_server: str | None
-            The NTP server to synchronise with, e.g. "pool.ntp.org".
+            The NTP server to synchronise with, e.g. "pool.ntp.org", at most 128 characters on 5.x firmware.
         timezone: str | None
-            The timezone name, e.g. "Europe/Prague".
+            The timezone name, e.g. "Europe/Prague". On 5.x firmware one of constants.TIMEZONES, from 5.3.0 also of
+            constants.TIMEZONES_SINCE_5_3: the firmware keeps another name and doesn't apply it.
         time: int | None
-            The device time as a Unix timestamp in seconds.
+            The device time as a Unix timestamp in seconds, 0 to 4294967295 on 5.x firmware.
+
+        Raises
+        ------
+        InvalidParameterValueError
+            A value is of the wrong type or outside these limits (5.x firmware). Nothing is read or sent.
         """
         pass
 

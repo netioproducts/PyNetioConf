@@ -61,6 +61,11 @@ and this project uses [PEP 440](https://peps.python.org/pep-0440/) version numbe
   a whole number of 10 to 4294967295 minutes, and a syslog server that is neither an IPv4 address nor empty. They
   were sent as given. This breaks code that sets a restart period below 10 minutes or a hostname as the syslog server.
   The new constants are `DEVICE_NAME_MAX`, `RESTART_PERIOD_MIN` and `RESTART_PERIOD_MAX`.
+- `set_system_datetime()` raises `InvalidParameterValueError` before reading or sending anything, on 5.x firmware,
+  for an `ntp_enabled` that isn't a bool, an NTP server that isn't a string of at most 128 characters, a time that
+  isn't a whole number from 0 to 4294967295, and a timezone the device's firmware doesn't have: the names are in the
+  new constants `TIMEZONES` and, from firmware 5.3.0, `TIMEZONES_SINCE_5_3`. They were sent as given, and the device
+  kept an unknown timezone without applying it. This breaks code that sets another timezone name.
 
 ### Added
 

@@ -49,6 +49,7 @@ from ..constants import (
     DEFAULT_REQUEST_QUEUE_LEN,
     DEFAULT_USERNAME,
     DEVICE_NAME_MAX,
+    DEVICE_TIME_MAX,
     EVENT_QUEUE_LEN,
     FIRMWARE_LIST_CACHE_TIME,
     FIRMWARE_LIST_INTERVAL,
@@ -70,6 +71,7 @@ from ..constants import (
     MQTT_PROTOCOLS,
     MQTT_TIMER_PERIOD_MIN,
     NBUS_DISCOVER_TIMEOUT,
+    NTP_SERVER_MAX,
     ONLINE_UPDATE_ATTEMPTS,
     ONLINE_UPDATE_INTERVAL,
     ONLINE_UPDATE_RETRY_INTERVAL,
@@ -91,6 +93,7 @@ from ..constants import (
     SCHEDULE_FROM_MAX,
     SCHEDULE_TO_MAX,
     SYSTEM_LOCK_EVENT_WAIT,
+    TIMEZONES,
     UPLOAD_RESTART_REPLY_TIMEOUT,
     USER_LIST_SYNC_INTERVAL,
     USER_LIST_SYNC_TIMEOUT,
@@ -491,6 +494,8 @@ class ESP500Device(NETIODevice):
     A class to control ESP devices with the firmware 5.1.x.
     """
 
+    # The time zones set_system_datetime() takes
+    _timezones: frozenset[str] = frozenset(TIMEZONES)
     # Where a configuration, as export_config() gives it, holds the device's servers
     _config_servers_path: tuple[str, ...] = ("config", "network", "servers")
 
@@ -2491,6 +2496,23 @@ class ESP500Device(NETIODevice):
         ws_topic = "system/datetime"
 
         self.logger.debug(f"Setting system date/time on device {self.host}")
+        if ntp_enabled is not None:
+            _check_enabled(ntp_enabled, "ntp_enabled")
+        if ntp_server is not None and (not isinstance(ntp_server, str) or len(ntp_server) > NTP_SERVER_MAX):
+            raise InvalidParameterValueError(
+                f"The NTP server has to be a string of at most {NTP_SERVER_MAX} characters, not {ntp_server!r}"
+            )
+        if timezone is not None and (not isinstance(timezone, str) or timezone not in self._timezones):
+            raise InvalidParameterValueError(
+                f"Firmware {self.version[0]}.{self.version[1]}.x has no timezone {timezone!r}, it has "
+                f"{', '.join(sorted(self._timezones))}"
+            )
+        if time is not None and (
+            isinstance(time, bool) or not isinstance(time, int) or not 0 <= time <= DEVICE_TIME_MAX
+        ):
+            raise InvalidParameterValueError(
+                f"The time is a Unix timestamp and has to be a whole number from 0 to {DEVICE_TIME_MAX}, not {time!r}"
+            )
         current = self._require_config(self.get_system_datetime(), "date/time")
         ws_data: dict[str, Any] = {
             "ntpEnabled": _value_or_current(ntp_enabled, current, "ntpEnabled"),

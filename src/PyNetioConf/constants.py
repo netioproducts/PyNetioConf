@@ -110,6 +110,52 @@ PEM_FILE_MAX = 8192  # Bytes, the web interface's limit; the firmware has none
 DEVICE_NAME_MAX = 64  # Characters of the device name
 RESTART_PERIOD_MIN = 10  # Minutes of the periodic restart's period
 RESTART_PERIOD_MAX = 4294967295
+
+# set_system_datetime: the time zones firmware 5.x has, in its order, and its limits
+TIMEZONES = (
+    "Pacific/Kwajalein",
+    "Pacific/Midway",
+    "Pacific/Honolulu",
+    "America/Anchorage",
+    "America/Los_Angeles",
+    "America/Denver",
+    "America/Chicago",
+    "America/New_York",
+    "America/Caracas",
+    "America/La_Paz",
+    "America/St_Johns",
+    "America/Argentina/Buenos_Aires",
+    "Atlantic/South_Georgia",
+    "Atlantic/Azores",
+    "Europe/London",
+    "Europe/Prague",
+    "Europe/Athens",
+    "Europe/Kaliningrad",
+    "Europe/Moscow",
+    "Asia/Tehran",
+    "Asia/Tbilisi",
+    "Asia/Kabul",
+    "Asia/Karachi",
+    "Asia/Kolkata",
+    "Asia/Kathmandu",
+    "Asia/Dhaka",
+    "Indian/Cocos",
+    "Asia/Bangkok",
+    "Asia/Hong_Kong",
+    "Asia/Tokyo",
+    "Australia/Adelaide",
+    "Asia/Vladivostok",
+    "Australia/Lord_Howe",
+    "Asia/Magadan",
+    "Pacific/Norfolk",
+    "Pacific/Auckland",
+    "Pacific/Chatham",
+    "Pacific/Fakaofo",
+    "Pacific/Kiritimati",
+)
+TIMEZONES_SINCE_5_3 = ("Pacific/Tarawa",)  # Added by firmware 5.3.0
+NTP_SERVER_MAX = 128  # Characters of the NTP server
+DEVICE_TIME_MAX = 4294967295  # The latest time the device takes, as a Unix timestamp
 PEM_CERTIFICATE = ("CERTIFICATE",)  # The PEM blocks a certificate file holds
 PEM_PRIVATE_KEY = ("PRIVATE KEY", "EC PRIVATE KEY", "RSA PRIVATE KEY")  # The unencrypted keys the firmware reads
 PEM_KEY_EXTRAS = ("EC PARAMETERS",)  # Blocks a key file may hold besides its key
