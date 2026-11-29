@@ -14,7 +14,7 @@ from PyNetioConf.constants import (
 )
 
 from .. import NetioManager
-from ..exceptions import CommunicationError
+from ..exceptions import CommunicationError, InvalidParameterValueError
 from . import esp_api, ws_api
 from .esp_400_device import ESP400Device
 from .ws_transport import Connection
@@ -78,6 +78,8 @@ class ESP5BetaDevice(ESP400Device):
         )
 
     def set_output(self, output_id: int, state: bool) -> None:
+        if not isinstance(state, bool):
+            raise InvalidParameterValueError(f"state has to be a bool, not {state!r}")
         self._check_socket_index(output_id)
         ws_api.send_request(
             self,

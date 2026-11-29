@@ -158,6 +158,8 @@ class ESPDevice(NETIODevice):
         return self.get_output_states()[output_id - 1][1]
 
     def set_output(self, output_id: int, state: bool) -> None:
+        if not isinstance(state, bool):
+            raise InvalidParameterValueError(f"state has to be a bool, not {state!r}")
         if "can_control_outputs" not in self.user_permissions:
             raise PermissionError("You don't have permission to control outputs on this device.")
         self._check_socket_index(output_id)

@@ -829,6 +829,7 @@ class ESP500Device(NETIODevice):
         ws_type = "SUBSCRIBE"
         ws_topic = f"users/name/{username}/config"
         self.logger.debug(f"Setting privilege {privilege} of user {username} to {state} on device {self.host}")
+        _check_enabled(state, "state")
         self._check_privileges([privilege])
         self._require_user(username)
         ws_data = self._require_config(
@@ -976,6 +977,8 @@ class ESP500Device(NETIODevice):
 
     @override
     def set_output(self, output_id: int, state: bool) -> None:
+        # Anything but a bool would switch the output by its truth, "off" on
+        _check_enabled(state, "state")
         self.logger.debug(f"Switching output {output_id} {'on' if state else 'off'} on device {self.host}")
         self.set_output_action(output_id, OutputAction.ON if state else OutputAction.OFF)
 
@@ -1019,6 +1022,7 @@ class ESP500Device(NETIODevice):
 
     @override
     def set_outputs_unified(self, state: bool) -> None:
+        _check_enabled(state, "state")
         self.logger.debug(f"Setting all outputs unified to {state} on device {self.host}")
         for output in range(1, self.output_count + 1):
             self.set_output(output, state)
@@ -1082,6 +1086,7 @@ class ESP500Device(NETIODevice):
 
     @override
     def set_output_schedule_state(self, output_id: int, schedule_enabled: bool) -> None:
+        _check_enabled(schedule_enabled, "schedule_enabled")
         self.logger.debug(f"Setting output {output_id} schedule state to {schedule_enabled} on {self.host}")
         self._set_output_config(output_id, is_schedule_active=schedule_enabled)
 
@@ -2334,6 +2339,7 @@ class ESP500Device(NETIODevice):
         ws_type = "SET"
         ws_topic = "protocols/cloud"
 
+        _check_enabled(state, "state")
         self.logger.debug(f"Setting cloud state to {state} on device {self.host}")
         ws_data = self.get_cloud_state()
         ws_data["enabled"] = state

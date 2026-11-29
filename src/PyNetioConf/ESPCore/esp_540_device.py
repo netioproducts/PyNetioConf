@@ -268,6 +268,7 @@ class ESP540Device(ESP520Device):
 
     @override
     def set_outputs_unified(self, state: bool) -> None:
+        _check_enabled(state, "state")
         self.logger.debug(f"Setting all outputs unified to {state} on device {self.host}")
         for output in [int(item["id"]) for item in self.get_outputs_list()]:
             self.set_output(output, state)
@@ -444,6 +445,7 @@ class ESP540Device(ESP520Device):
     @override
     @experimental("output groups", "5.4.0")
     def switch_output_group(self, group_id: int, state: bool) -> None:
+        _check_enabled(state, "state")
         self.logger.debug(f"Switching output group {group_id} {'on' if state else 'off'} on device {self.host}")
         self.set_output_group_action(group_id, OutputAction.ON if state else OutputAction.OFF)
 

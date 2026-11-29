@@ -49,6 +49,10 @@ and this project uses [PEP 440](https://peps.python.org/pep-0440/) version numbe
   `https_enable` isn't a bool, or a port isn't a whole number from 1 to 65535, on 5.x firmware. A port of the server
   in use raised `NotImplementedError`, a port of the other server was sent and the device refused it, and an enable
   that wasn't a bool chose the server by its truth. This breaks code that passes `0` or `1` as an enable.
+- `set_output()`, on every firmware, and on 5.x `set_outputs_unified()`, `set_output_schedule_state()`,
+  `switch_output_group()`, `set_cloud_state()` and `set_user_privilege()` raise `InvalidParameterValueError` before
+  sending anything for a state that isn't a bool. They took any value by its truth, so `set_output(4, "off")`
+  switched the output on. This breaks code that passes `0`, `1` or a string as a state.
 
 ### Added
 
