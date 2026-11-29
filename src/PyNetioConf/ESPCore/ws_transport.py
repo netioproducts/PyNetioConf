@@ -110,19 +110,23 @@ def ssl_context_of(ssl_options: dict[str, Any]) -> ssl.SSLContext:
     return context
 
 
-def connect_device(host: str, use_https: bool, ssl_options: dict[str, Any] | None = None) -> "Connection":
+def connect_device(
+    host: str, use_https: bool, ssl_options: dict[str, Any] | None = None, port: int | None = None
+) -> "Connection":
     """
     Opens the WebSocket connection to a device, wss://<host>/emweb with the TLS settings of ssl_options or
-    ws://<host>/emweb. Its recv() waits OPEN_TIMEOUT seconds until settimeout() says otherwise.
+    ws://<host>/emweb, on port when it isn't None, else on the scheme's own one. Its recv() waits OPEN_TIMEOUT
+    seconds until settimeout() says otherwise.
 
     Raises
     ------
     WebSocketError
         The connection couldn't be opened.
     """
+    target = host if port is None else f"{host}:{port}"
     if use_https:
-        return Connection(f"wss://{host}/emweb", ssl_context_of(ssl_options or {}), timeout=OPEN_TIMEOUT)
-    return Connection(f"ws://{host}/emweb", timeout=OPEN_TIMEOUT)
+        return Connection(f"wss://{target}/emweb", ssl_context_of(ssl_options or {}), timeout=OPEN_TIMEOUT)
+    return Connection(f"ws://{target}/emweb", timeout=OPEN_TIMEOUT)
 
 
 class Connection:

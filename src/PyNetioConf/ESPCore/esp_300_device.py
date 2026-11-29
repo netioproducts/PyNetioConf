@@ -21,6 +21,7 @@ class ESP300Device(ESP200Device):
         keep_alive: bool = True,
         netio_manager: NetioManager | None = None,
         use_https: bool = False,
+        port: int | None = None,
     ):
-        super().__init__(host, username, password, sn_number, hostname, keep_alive, netio_manager, use_https)
+        super().__init__(host, username, password, sn_number, hostname, keep_alive, netio_manager, use_https, port)
         self.fw_version = self.get_version()

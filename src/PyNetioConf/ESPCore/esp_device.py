@@ -61,6 +61,7 @@ class ESPDevice(NETIODevice):
         keep_alive: bool,
         netio_manager: NetioManager | None,
         use_https: bool = False,
+        port: int | None = None,
     ) -> None:
         super().__init__(
             host,
@@ -71,6 +72,7 @@ class ESPDevice(NETIODevice):
             keep_alive,
             netio_manager,
             use_https,
+            port=port,
         )
         self.logger = logging.getLogger(__name__)
         self.session_id = self.login(username, password)
@@ -769,7 +771,8 @@ class ESPDevice(NETIODevice):
         if 104 not in self.get_active_protocols():
             raise ProtocolNotEnabled("JSON API is not enabled on the device.")
         try:
-            response = requests.get("http://" + self.host + "/netio.json", auth=json_auth, timeout=10)
+            url = "http://" + esp_api.authority(self.host, self.port) + "/netio.json"
+            response = requests.get(url, auth=json_auth, timeout=10)
             if response.status_code == 200:
                 self.logger.debug(f"Received JSON information from device {self.host}: {response.json()}")
                 return response.json()
@@ -1032,7 +1035,8 @@ class ESPDevice(NETIODevice):
         if 103 not in self.get_active_protocols():
             raise ProtocolNotEnabled("XML API is not enabled on the device.")
         try:
-            response = requests.get("http://" + self.host + "/netio.xml", auth=xml_auth, timeout=10)
+            url = "http://" + esp_api.authority(self.host, self.port) + "/netio.xml"
+            response = requests.get(url, auth=xml_auth, timeout=10)
             if response.status_code == 200:
                 self.logger.debug(f"Received XML information from device {self.host}: {response.content}")
                 return ET.fromstring(response.content)

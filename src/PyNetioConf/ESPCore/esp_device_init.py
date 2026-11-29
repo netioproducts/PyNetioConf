@@ -120,7 +120,9 @@ def _setup_ssl(**kwargs: Any) -> tuple[ssl.SSLContext, dict[str, Any]]:
     return (_ssl_context, ssl_options)
 
 
-def _try_connect_websocket(host: str, use_https: bool, try_count: int, **kwargs: dict[str, Any]) -> Connection:
+def _try_connect_websocket(
+    host: str, use_https: bool, try_count: int, port: int | None = None, **kwargs: dict[str, Any]
+) -> Connection:
     ssl_options: dict[str, Any] | None = None
     _ssl_context: ssl.SSLContext | None = None
     if use_https:
@@ -133,7 +135,7 @@ def _try_connect_websocket(host: str, use_https: bool, try_count: int, **kwargs:
         logger.debug(f"{host} websocket connection attempt {attempt + 1}/{try_count}")
         try:
             connection_dt_start = perf_counter()
-            ws = connect_device(host, use_https, ssl_options)
+            ws = connect_device(host, use_https, ssl_options, port)
 
             if isinstance(ws, Connection):
                 logger.debug(f"Succesfully connected to {host}")
@@ -166,6 +168,7 @@ def initialize_esp(
     keep_alive: bool = True,
     netio_manager: Optional["NetioManager"] = None,
     use_https: bool = False,
+    port: int | None = None,
     **kwargs: Any,
 ) -> NETIODevice:
     if netio_manager is None:
@@ -183,7 +186,7 @@ def initialize_esp(
         # Built over HTTP as well, so the device object has them when set_server_settings switches it to HTTPS
         ssl_options = _setup_ssl(**kwargs)[1]
 
-        ws = _try_connect_websocket(host, use_https, try_count, **kwargs)
+        ws = _try_connect_websocket(host, use_https, try_count, port, **kwargs)
         ws_req_id = 0
 
         hello_response = ws_api.device_init_request(ws, ws_req_id, "HELO", host)
@@ -240,6 +243,7 @@ def initialize_esp(
             keep_alive,
             netio_manager,
             use_https,
+            port,
         )
         return netio_device
 
@@ -255,6 +259,7 @@ def initialize_esp(
             keep_alive,
             netio_manager,
             use_https,
+            port,
         )
         return netio_device
 
@@ -270,6 +275,7 @@ def initialize_esp(
             keep_alive,
             netio_manager,
             use_https,
+            port,
         )
         return netio_device
 
@@ -293,6 +299,7 @@ def initialize_esp(
                     ws_helo_data=hello_response,
                     device_version=(int(version), int(minor), int(patch)),
                     ssl_options=ssl_options,
+                    port=port,
                 )
                 return netio_device
             elif int(minor) == 3:
@@ -313,6 +320,7 @@ def initialize_esp(
                     ws_helo_data=hello_response,
                     device_version=(int(version), int(minor), int(patch)),
                     ssl_options=ssl_options,
+                    port=port,
                 )
                 return netio_device
             elif int(minor) == 2:
@@ -333,6 +341,7 @@ def initialize_esp(
                     ws_helo_data=hello_response,
                     device_version=(int(version), int(minor), int(patch)),
                     ssl_options=ssl_options,
+                    port=port,
                 )
                 return netio_device
             elif int(minor) == 1:
@@ -353,6 +362,7 @@ def initialize_esp(
                     ws_helo_data=hello_response,
                     device_version=(int(version), int(minor), int(patch)),
                     ssl_options=ssl_options,
+                    port=port,
                 )
                 return netio_device
             else:

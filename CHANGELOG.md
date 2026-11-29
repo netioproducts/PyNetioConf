@@ -69,6 +69,10 @@ and this project uses [PEP 440](https://peps.python.org/pep-0440/) version numbe
 
 ### Added
 
+- `init_device()` takes a keyword `port`, for a device whose web server doesn't listen on port 80 (HTTP) or 443
+  (HTTPS). The device object keeps it as `port` and uses it for the WebSocket and for every HTTP request and upload.
+  A `host` that holds a port, a scheme or a path raises `InvalidParameterValueError`; `192.168.1.10:8080` as host
+  worked for the WebSocket before, which breaks code that passed it.
 - The device's methods are also available in groups: `device.outputs.set(1, True)` for `device.set_output(1, True)`,
   `device.rules.create(...)`, `device.protocols.mqtt.set_state(...)`. The groups are `outputs` (with `outputs.groups`),
   `inputs`, `measurement`, `nbus`, `rules`, `watchdogs`, `pabs`, `schedules`, `users`, `network`, `system`, `firmware`

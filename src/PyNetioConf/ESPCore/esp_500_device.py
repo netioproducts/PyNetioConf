@@ -481,14 +481,6 @@ def _auth_or_current(auth: tuple[str, str] | None, current: dict[str, Any], pref
     return current[f"{prefix}Username"], current[f"{prefix}Password"]
 
 
-def _port_in_host(host: str) -> int | None:
-    """Returns the port written into host, such as 8080 in 192.168.1.10:8080 or [fe80::1]:8080, None without one."""
-    after_address = host.rsplit("]", 1)[-1]
-    if after_address.count(":") != 1:
-        return None
-    return int(after_address.split(":")[1])
-
-
 class ESP500Device(NETIODevice):
     """
     A class to control ESP devices with the firmware 5.1.x.
@@ -580,6 +572,7 @@ class ESP500Device(NETIODevice):
         self._keep_alive_flag = keep_alive
         self.ws_req_id = kwargs.get("ws_req_id", 0)
         self.use_https = use_https
+        self.port: int | None = kwargs.get("port")
         self.version = kwargs.get("device_version", (5, 1, 3))
         if use_https:
             from urllib3 import disable_warnings
@@ -693,7 +686,7 @@ class ESP500Device(NETIODevice):
 
                 self.logger.debug(f"{self.host} websocket connection attempt {attempt + 1}/{try_count}")
                 try:
-                    self.ws = connect_device(self.host, self.use_https, self.ssl_options)
+                    self.ws = connect_device(self.host, self.use_https, self.ssl_options, self.port)
                     ws_api.connection_opened(self)
                 except Exception:
                     self.logger.debug(f"Connection to {self.host} failed on {attempt + 1}/{try_count}")
@@ -2060,7 +2053,7 @@ class ESP500Device(NETIODevice):
         if enables in ({"httpd": True, "https": False}, {"httpd": False, "https": True}):
             use_https = bool(enables["https"])
         name = "https" if use_https else "httpd"
-        connection_port = _port_in_host(self.host) or (443 if use_https else 80)
+        connection_port = self.port or (443 if use_https else 80)
         if name in named and "port" in named[name] and named[name]["port"] != connection_port:
             raise NotImplementedError(
                 f"The device object connects to {self.host} on port {connection_port}, PyNetioConf can't follow the "
@@ -2720,7 +2713,7 @@ class ESP500Device(NETIODevice):
 
         scheme = "HTTPS" if use_https else "HTTP"
         server_port = ws_data["httpsPort"] if use_https else ws_data["httpPort"]
-        connection_port = _port_in_host(self.host) or (443 if use_https else 80)
+        connection_port = self.port or (443 if use_https else 80)
         if server_port != connection_port:
             raise NotImplementedError(
                 f"The device object connects to {self.host} on port {connection_port}, PyNetioConf can't follow the "

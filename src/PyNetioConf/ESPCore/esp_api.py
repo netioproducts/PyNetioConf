@@ -26,16 +26,33 @@ def json_body(payload: dict[str, Any]) -> bytes:
     return json.dumps(payload, ensure_ascii=False).encode("utf-8")
 
 
-def check_connectivity(fw_object: NETIODevice, timeout: int = 60) -> float:
+def port_in_host(host: str) -> int | None:
+    """Returns the port written into host, such as 8080 in 192.168.1.10:8080 or [fe80::1]:8080, None without one."""
+    after_address = host.rsplit("]", 1)[-1]
+    if after_address.count(":") != 1:
+        return None
+    return int(after_address.split(":")[1])
+
+
+def authority(host: str, port: int | None) -> str:
+    """The host as a URL takes it: with the port, unless that is None for the scheme's own one."""
+    return host if port is None else f"{host}:{port}"
+
+
+def base_url(fw_object: NETIODevice) -> str:
+    """The device's URL without a path, http or https as the device object connects, with its port."""
     try:
         protocol = "https" if fw_object.use_https else "http"
     except AttributeError:
         protocol = "http"
+    return f"{protocol}://{authority(fw_object.host, fw_object.port)}"
 
+
+def check_connectivity(fw_object: NETIODevice, timeout: int = 60) -> float:
     try:
         logger.debug(f"Checking connection health of {fw_object.host}.")
         # Headers only: 5.x pads its gzipped page, which urllib3 can't decode
-        response = requests.get(f"{protocol}://{fw_object.host}", timeout=timeout, verify=False, stream=True)
+        response = requests.get(base_url(fw_object), timeout=timeout, verify=False, stream=True)
         response.close()
     except requests.RequestException:
         logger.warn(f"Couldn't connect to device {fw_object.host}.")
@@ -76,11 +93,7 @@ def send_request(
     -------
         A response from the api request in the `requests.Response` format.
     """
-    try:
-        protocol = "https" if fw_object.use_https else "http"
-    except AttributeError:
-        protocol = "http"
-    netio_host = f"{protocol}://{fw_object.host}/{endpoint}"
+    netio_host = f"{base_url(fw_object)}/{endpoint}"
     if endpoint == "api":
         json_payload = {
             "sessionId": fw_object.session_id,
@@ -159,11 +172,7 @@ def send_file(
     CommunicationError
         The device answered with an HTTP error.
     """
-    try:
-        protocol = "https" if fw_object.use_https else "http"
-    except AttributeError:
-        protocol = "http"
-    netio_host = f"{protocol}://{fw_object.host}{url_path}"
+    netio_host = f"{base_url(fw_object)}{url_path}"
 
     session = requests.Session()
     session.cookies.update({"sessionId": fw_object.session_id})
@@ -286,8 +295,7 @@ def get_file(
     -------
         A response from the api request in the `requests.Response` format.
     """
-    protocol = "https" if fw_object.use_https else "http"
-    netio_host = f"{protocol}://{fw_object.host}{url_path}"
+    netio_host = f"{base_url(fw_object)}{url_path}"
 
     session = requests.Session()
 

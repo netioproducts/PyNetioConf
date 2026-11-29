@@ -62,6 +62,8 @@ class NETIODevice(ABC):
 
     # Every device class sets it in its __init__
     logger: logging.Logger
+    # The port the device object connects on, None for the scheme's own one, 80 or 443
+    port: int | None = None
 
     def __init__(
         self,
@@ -76,6 +78,7 @@ class NETIODevice(ABC):
         **kwargs: Any,
     ) -> None:
         self.host = host
+        self.port = kwargs.get("port")
         self.username = username
         self.password = password
         self.sn_number = sn_number
@@ -2780,7 +2783,7 @@ class NETIODevice(ABC):
 
         The network settings are reset too. A device that had a static IP address can come back at another address,
         and logging back in then fails. The device comes back with its HTTP server on port 80 and HTTPS switched off,
-        so a device object connected over HTTPS switches to HTTP. One with a port written into host can't follow.
+        so a device object connected over HTTPS switches to HTTP. One connected on another port can't follow.
 
         Raises
         ------
@@ -2893,7 +2896,7 @@ class NETIODevice(ABC):
             number from 1 to 65535. Nothing is read or sent.
         NotImplementedError
             The server the device would run listens on another port than the one the device object connects on: 80
-            for HTTP, 443 for HTTPS, or the port written into host. The device object can't follow it there yet.
+            for HTTP, 443 for HTTPS, or the port given to init_device(). The device object can't follow it there yet.
             Nothing is sent.
         UnauthorizedError
             The device refused the change for the logged-in user.

@@ -8,7 +8,7 @@ from typing import Any
 
 import requests
 
-from PyNetioConf.exceptions import CommunicationError
+from PyNetioConf.exceptions import CommunicationError, InvalidParameterValueError
 
 from .ESPCore import esp_api, esp_device_init
 from .netio_device import NETIODevice
@@ -39,6 +39,8 @@ class NetioManager:
         password: str,
         keep_alive: bool = True,
         use_https: bool = False,
+        *,
+        port: int | None = None,
         **kwargs: Any,
     ) -> NETIODevice:
         """
@@ -48,7 +50,7 @@ class NetioManager:
         Parameters
         ----------
         host: str
-            Device IP address (just the IP address, without any URL parts such as 'http://')
+            Device IP address or hostname, without any URL parts such as 'http://' and without a port
         username: str
             Username that will be used to log in to the device. (Note many actions require administrator privileges)
         password: str
@@ -58,21 +60,42 @@ class NetioManager:
         use_https: bool
             Makes the communication with the device based on HTTPs, the protocol must be enabled on the device
             in the security settings.
+        port: int | None
+            The port of the device's web server, for one that doesn't listen on its scheme's own port. None is that
+            port: 80 for HTTP, 443 for HTTPS.
         kwargs: dict[str, Any]
             Used mainly for setting up custom SSL options while using HTTPS
 
         Returns
         -------
             NETIODevice compatible object based on the platform of the connected device.
+
+        Raises
+        ------
+        InvalidParameterValueError
+            The host holds a scheme, a path or a port, or the port isn't a whole number from 1 to 65535. Nothing is
+            sent.
         """
+        self._check_target(host, port)
         try:
             netio_device = esp_device_init.initialize_esp(
-                host, username, password, keep_alive, self, use_https, **kwargs
+                host, username, password, keep_alive, self, use_https, port, **kwargs
             )
         except requests.exceptions.ConnectionError:
             raise NotImplementedError
         self._connected_devices.append(netio_device)
         return netio_device
+
+    @staticmethod
+    def _check_target(host: str, port: int | None) -> None:
+        """Raises InvalidParameterValueError unless host is an address or a name alone and port a port or None."""
+        if not isinstance(host, str) or not host or "/" in host or esp_api.port_in_host(host) is not None:
+            raise InvalidParameterValueError(
+                f"The host has to be an IP address or a hostname without a scheme, a path or a port, not {host!r}. "
+                "The port goes into the port argument."
+            )
+        if port is not None and (isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535):
+            raise InvalidParameterValueError(f"port has to be a whole number from 1 to 65535 or None, not {port!r}")
 
     def update_device(self, netio_device: NETIODevice, **kwargs: Any) -> NETIODevice:
         """
@@ -96,6 +119,7 @@ class NetioManager:
             netio_device._keep_alive_flag,
             self,
             netio_device.use_https,
+            netio_device.port,
             **kwargs,
         )
         self._connected_devices[index] = updated_device
@@ -103,14 +127,14 @@ class NetioManager:
 
     def _device_index(self, netio_device: NETIODevice) -> int:
         """
-        The device's place in the device list: the object itself, else the entry for its host, which an earlier update
-        through the same object put there.
+        The device's place in the device list: the object itself, else the entry for its host and port, which an
+        earlier update through the same object put there.
         """
         for index, device in enumerate(self._connected_devices):
             if device is netio_device:
                 return index
         for index, device in enumerate(self._connected_devices):
-            if device.host == netio_device.host:
+            if device.host == netio_device.host and device.port == netio_device.port:
                 return index
         raise CommunicationError("Device could not be reinstated after update.")
 

@@ -138,6 +138,7 @@ class ESP520Device(ESP500Device):
         self._keep_alive_flag = keep_alive
         self.ws_req_id = kwargs.get("ws_req_id", 0)
         self.use_https = use_https
+        self.port: int | None = kwargs.get("port")
         self.version = kwargs.get("device_version", (5, 2, 0))
         if use_https:
             from urllib3 import disable_warnings
