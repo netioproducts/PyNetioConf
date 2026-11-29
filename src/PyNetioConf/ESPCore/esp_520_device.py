@@ -43,6 +43,7 @@ class ESP520Device(ESP500Device):
     A class to control ESP devices with the firmware 5.2.x.
     """
 
+    _config_servers_path: tuple[str, ...] = ("network", "network", "servers")
     # The groups export_config() reads, each from export/config/<group>
     _export_groups: tuple[str, ...] = (
         "inputs",
@@ -295,6 +296,7 @@ class ESP520Device(ESP500Device):
             with open(file, "rb") as config_file:
                 return self.import_config(config_file, **kwargs)
         data = _load_config_file(file)
+        use_https = self._web_server_after_import(data)
         # UTF-8, not \u escapes, which the firmware doesn't handle when about 150 characters follow
         file = io.BytesIO(json.dumps(data, ensure_ascii=False).encode("utf-8"))
 
@@ -305,7 +307,7 @@ class ESP520Device(ESP500Device):
         upload_id = ws_api.send_request(self, ws_type, ws_topic, ws_data)["data"]["uploadId"]
         requested = perf_counter()
         ws_api.upload_file(self, file, upload_id, last_reply_timeout=UPLOAD_RESTART_REPLY_TIMEOUT)
-        self._log_in_after_import(requested, **kwargs)
+        self._log_in_after_import(requested, use_https, **kwargs)
 
     @override
     def ping(self) -> bool:

@@ -1095,7 +1095,7 @@ class NETIODevice(ABC):
     def import_config(self, file: str | os.PathLike[str] | io.BufferedIOBase | io.TextIOBase, **kwargs: Any) -> None:
         """
         Import configuration to the device from a JSON file. On 5.x the device restarts with it, and the method logs in
-        again once it is back.
+        again once it is back, over HTTPS or HTTP as the configuration sets the web server.
 
         Parameters
         ----------
@@ -1109,6 +1109,10 @@ class NETIODevice(ABC):
         ------
         CommunicationError
             The device wasn't back within CONFIG_IMPORT_RESTART_TIMEOUT seconds (5.x).
+        NotImplementedError
+            The configuration moves the web server off the port the device object connects on (5.x). Nothing is sent.
+        FeatureNotSupported
+            On firmware 5.0.x and 5.1.x over HTTPS, which take the upload over HTTP only. Nothing is sent.
         """
         pass
 
@@ -1143,6 +1147,14 @@ class NETIODevice(ABC):
         -------
             The device object for the updated firmware. NetioManager creates it anew, and it can be of another class
             than this one, so use it in place of this object.
+
+        Raises
+        ------
+        CommunicationError
+            The device refused the upload, or didn't restart within FIRMWARE_UPLOAD_RESTART_TIMEOUT seconds after it
+            (5.x).
+        FeatureNotSupported
+            On firmware 5.0.x and 5.1.x over HTTPS, which take the upload over HTTP only. Nothing is sent.
         """
         pass
 

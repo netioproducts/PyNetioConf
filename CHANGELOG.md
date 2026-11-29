@@ -129,6 +129,12 @@ and this project uses [PEP 440](https://peps.python.org/pep-0440/) version numbe
 - On firmware 5.0.x and 5.1.x an upload the device answers with an HTTP error raises `CommunicationError` with the
   status and the answer. `update_firmware()` returned the device on its old firmware when the device refused the
   package, and `import_config()` waited for a restart after a refused import.
+- `import_config()` follows a configuration that switches the web server between HTTP and HTTPS: it logs in over the
+  new scheme, where it failed or left the device object on the old one. A configuration that moves the web server to
+  another port than the device object connects on raises `NotImplementedError` before anything is sent.
+- On firmware 5.0.x and 5.1.x, which take uploads over HTTP only, `import_config()` and `update_firmware()` raise
+  `FeatureNotSupported` over HTTPS before anything is sent. The import waited 90 s for a restart that didn't come, and
+  the update failed with "Cannot connect to device".
 - `get_outputs_data()` works on firmware 5.4.x, which answers with a plain list of the outputs; it raised `TypeError`.
   It raises `CommunicationError` when the reply lacks an output of `get_outputs_list()`, an NBUS client's too.
 - Connecting to a 5.x device whose WebSocket connection fails on every attempt keeps the last attempt's error as the

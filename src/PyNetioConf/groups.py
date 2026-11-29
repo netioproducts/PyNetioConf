@@ -1560,7 +1560,7 @@ class System(_Group):
     def import_config(self, file: str | os.PathLike[str] | io.BufferedIOBase | io.TextIOBase, **kwargs: Any) -> None:
         """
         Import configuration to the device from a JSON file. On 5.x the device restarts with it, and the method logs in
-        again once it is back.
+        again once it is back, over HTTPS or HTTP as the configuration sets the web server.
 
         Full documentation: `NETIODevice.import_config`.
         """
