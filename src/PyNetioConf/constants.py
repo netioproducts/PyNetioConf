@@ -13,7 +13,9 @@ WS_RECONNECT_INTERVAL = 10  # Minimum time between the starts of two reconnects
 CLOUD_DEFAULT_CONNECTION_WAIT = 10  # Cloud backend communication before connecting TODO: check the lock
 CLOUD_ACTION_COMMUNICATION_DELAY = 3  # TODO: Check the lock
 
-DEVICE_RESET_GRACE_PERIOD = 5
+# system_reset: the device restarts about 3 s after the request, a busy one later, and is reachable again about 10 s
+# after that
+SYSTEM_RESET_TIMEOUT = 60  # How long system_reset waits for the device to come back
 
 # load_defaults: the device writes the default configuration for about 10 s and restarts. About 10 s after that boot it
 # has a network address, marks itself installed and restarts once more, about 30 s after the request

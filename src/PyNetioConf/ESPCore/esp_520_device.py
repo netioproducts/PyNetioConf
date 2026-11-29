@@ -14,8 +14,8 @@ from time import perf_counter, sleep, time
 from ..constants import (
     DEFAULT_KEEP_ALIVE_QUEUE_LEN,
     DEFAULT_REQUEST_QUEUE_LEN,
-    DEVICE_RESET_GRACE_PERIOD,
     EVENT_QUEUE_LEN,
+    SYSTEM_RESET_TIMEOUT,
     UPLOAD_RESTART_REPLY_TIMEOUT,
 )
 
@@ -404,18 +404,20 @@ class ESP520Device(ESP500Device):
         ws_topic = "system/reset"
         ws_data = {"reset": True}
 
-        # The read refreshes a connection that dropped since the last request, which would swallow the reset, and
-        # gives the uptime to check the restart against
-        before = self.get_uptime()
-        requested = perf_counter()
+        # The read refreshes a connection that dropped since the last request, which would swallow the reset
+        _ = self.get_uptime()
+        # The keep-alive would log in again while the device restarts
+        if self._ka_thread:
+            self._ka_thread.cancel()
+            self._ka_thread.join()
         self.logger.debug(f"Triggering system reset (reboot) on device {self.host}")
+        # Before the request: a device that drops the connection without replying is back when the request returns
+        requested = perf_counter()
         _ = ws_api.send_request(self, ws_type, ws_topic, ws_data)
-        sleep(DEVICE_RESET_GRACE_PERIOD)
-        # Reconnects while the device boots. Without a restart the uptime is at least the time since the read, less
-        # 1 s for whole seconds
-        uptime = self.get_uptime()
-        if uptime >= before + perf_counter() - requested - 1:
-            raise CommunicationError(f"Device {self.host} didn't restart after system/reset, its uptime is {uptime} s")
+        # The device restarts on its own, this connection ends with it
+        ws_api.close_connection(self.ws, graceful=False)
+        self.ws = None
+        self._log_in_after_restart(requested, SYSTEM_RESET_TIMEOUT, "from its restart", "system/reset")
 
     @override
     def _keep_alive(self) -> None:

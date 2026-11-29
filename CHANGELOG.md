@@ -119,6 +119,10 @@ and this project uses [PEP 440](https://peps.python.org/pep-0440/) version numbe
 
 ### Fixed
 
+- `system_reset()` waits up to 60 s for the device to restart and come back. It raised `CommunicationError` when the
+  device restarted later than 5 s after the request. The constant `DEVICE_RESET_GRACE_PERIOD` is gone.
+- The waits for the restart after `set_server_settings()` and `import_config()` grow on Wi-Fi, over HTTPS and with a
+  slow device, as the pauses between requests do.
 - `get_outputs_data()` works on firmware 5.4.x, which answers with a plain list of the outputs; it raised `TypeError`.
   It raises `CommunicationError` when the reply lacks an output of `get_outputs_list()`, an NBUS client's too.
 - Connecting to a 5.x device whose WebSocket connection fails on every attempt keeps the last attempt's error as the

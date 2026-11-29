@@ -2627,8 +2627,10 @@ class ESP500Device(NETIODevice):
     def _log_in_after_restart(self, requested: float, timeout: float, back: str, cause: str) -> None:
         """
         Waits until the device has restarted after requested, a perf_counter() time, and logs in again. back and cause
-        complete the messages, such as "with its HTTPS server" and "the change of its web server settings".
+        complete the messages, such as "with its HTTPS server" and "the change of its web server settings". timeout
+        grows with the device's link, as the pauses between requests do.
         """
+        timeout *= ws_api._delay_factor(self)
         last_error: Exception | None = None
         while perf_counter() - requested < timeout:
             sleep(WEB_SERVER_RESTART_INTERVAL)
@@ -2646,7 +2648,7 @@ class ESP500Device(NETIODevice):
             self.logout()
             last_error = None
         detail = f"last login attempt: {last_error}" if last_error else "it hadn't restarted"
-        raise CommunicationError(f"Device {self.host} wasn't back {back} {timeout} seconds after {cause}, {detail}")
+        raise CommunicationError(f"Device {self.host} wasn't back {back} {timeout:.0f} seconds after {cause}, {detail}")
 
     @override
     def get_global_measurement(self) -> dict[str, Any]:
