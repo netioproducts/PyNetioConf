@@ -48,3 +48,40 @@ build-backend = "uv_build"
 module-name = "PyNetioConf"
 # uv_build does not read .gitignore; keep local-only folders out of builds made outside CI.
 source-exclude = [".venv", "devhelpers"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+# PLR1702 is a preview rule; no other preview rule is switched on
+preview = true
+explicit-preview-rules = true
+select = [
+    # Pyflakes, pycodestyle, isort, pyupgrade
+    "F", "E", "W", "I", "UP",
+    # Readability: complexity, branches, statements, nesting, unnamed numbers, an else after a return or raise,
+    # nested ifs that are one, an if-else that is one expression
+    "C901", "PLR0912", "PLR0915", "PLR1702", "PLR2004", "RET505", "RET506", "SIM102", "SIM108",
+]
+# Never removed automatically: unused imports and variables, a variable referenced before its assignment
+unfixable = ["F401", "F841", "F823"]
+ignore = ["F704", "F722"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-branches = 12
+max-statements = 50
+max-nested-blocks = 3
+
+# What the files had when the readability rules came; an entry goes when its file is clean, and none is added
+[tool.ruff.lint.per-file-ignores]
+"src/PyNetioConf/ESPCore/esp_500_device.py" = ["C901", "PLR0912", "PLR0915", "PLR1702", "PLR2004"]
+"src/PyNetioConf/ESPCore/esp_520_device.py" = ["PLR0915"]
+"src/PyNetioConf/ESPCore/esp_540_device.py" = ["PLR0915"]
+"src/PyNetioConf/ESPCore/esp_api.py" = ["C901", "PLR0912", "PLR0915", "PLR2004"]
+"src/PyNetioConf/ESPCore/esp_device.py" = ["C901", "PLR2004"]
+"src/PyNetioConf/ESPCore/esp_device_init.py" = ["C901", "PLR0912", "PLR0915", "PLR1702", "PLR2004"]
+"src/PyNetioConf/ESPCore/ws_api.py" = ["C901", "PLR0912", "PLR0915", "PLR1702", "PLR2004", "SIM102"]
+"src/PyNetioConf/NetioManager.py" = ["PLR2004"]

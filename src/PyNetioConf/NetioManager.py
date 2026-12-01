@@ -202,8 +202,7 @@ class NetioManager:
                 int(version_info.group(2)),
                 int(version_info.group(3)),
             )
-        else:
-            raise ValueError("Invalid firmware version string")
+        raise ValueError("Invalid firmware version string")
 
     @staticmethod
     def get_info(host: str) -> dict[str, Any]:

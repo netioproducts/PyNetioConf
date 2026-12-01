@@ -302,7 +302,7 @@ def initialize_esp(
                     port=port,
                 )
                 return netio_device
-            elif int(minor) == 3:
+            if int(minor) == 3:
                 from .esp_530_device import ESP530Device
 
                 netio_device = ESP530Device(
@@ -323,7 +323,7 @@ def initialize_esp(
                     port=port,
                 )
                 return netio_device
-            elif int(minor) == 2:
+            if int(minor) == 2:
                 from .esp_520_device import ESP520Device
 
                 netio_device = ESP520Device(
@@ -344,7 +344,7 @@ def initialize_esp(
                     port=port,
                 )
                 return netio_device
-            elif int(minor) == 1:
+            if int(minor) == 1:
                 from .esp_500_device import ESP500Device
 
                 netio_device = ESP500Device(
@@ -365,23 +365,22 @@ def initialize_esp(
                     port=port,
                 )
                 return netio_device
-            else:
-                from .esp_5beta_device import ESP5BetaDevice
+            from .esp_5beta_device import ESP5BetaDevice
 
-                # ESP5BetaDevice opens a connection of its own
-                ws_api.close_connection(ws)
-                ws = None
-                netio_device = ESP5BetaDevice(
-                    host,
-                    username,
-                    password,
-                    "",
-                    "",
-                    keep_alive,
-                    netio_manager,
-                    use_https,
-                )
-                return netio_device
+            # ESP5BetaDevice opens a connection of its own
+            ws_api.close_connection(ws)
+            ws = None
+            netio_device = ESP5BetaDevice(
+                host,
+                username,
+                password,
+                "",
+                "",
+                keep_alive,
+                netio_manager,
+                use_https,
+            )
+            return netio_device
         except BaseException:
             # A device object that failed to initialize didn't take the connection over, close it so the device
             # doesn't keep a session for it

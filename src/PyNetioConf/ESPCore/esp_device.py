@@ -120,8 +120,7 @@ class ESPDevice(NETIODevice):
         self.logger.debug(f"Pinging device {self.host}, response: {status}. This should be empty if ok.")
         if response.status_code == 200:
             return True
-        else:
-            return False
+        return False
 
     def _keep_alive(self) -> None:
         self.logger.debug(f"Sending keep-alive to device {self.host}")
@@ -776,8 +775,7 @@ class ESPDevice(NETIODevice):
             if response.status_code == 200:
                 self.logger.debug(f"Received JSON information from device {self.host}: {response.json()}")
                 return response.json()
-            else:
-                raise requests.ConnectionError
+            raise requests.ConnectionError
         except (requests.ConnectionError, requests.ReadTimeout) as e:
             self.logger.critical(f"Unable to reach host {self.host}")
             raise e
@@ -1040,9 +1038,8 @@ class ESPDevice(NETIODevice):
             if response.status_code == 200:
                 self.logger.debug(f"Received XML information from device {self.host}: {response.content}")
                 return ET.fromstring(response.content)
-            else:
-                self.logger.critical(f"Unable to reach host {self.host}")
-                raise CommunicationError(f"Return code: {response.status_code}")
+            self.logger.critical(f"Unable to reach host {self.host}")
+            raise CommunicationError(f"Return code: {response.status_code}")
         except requests.ConnectionError as e:
             raise e
 
