@@ -68,21 +68,61 @@ class NetioManager:
 
         Returns
         -------
-            NETIODevice compatible object based on the platform of the connected device.
+            NETIODevice compatible object based on the platform of the connected device. A device this manager is
+            already connected to as the same user, over the same scheme, gives the object it has, with no new session:
+            at the same host and port, or, on 5.x firmware, the same device under another address. A changed password
+            logs that object in again. Another user gets an object and a session of their own.
 
         Raises
         ------
         InvalidParameterValueError
             The host holds a scheme, a path or a port, or the port isn't a whole number from 1 to 65535. Nothing is
             sent.
+        CommunicationError
+            The device can't be reached.
         """
         self._check_target(host, port)
+        existing = self._connected(host, port, username, use_https)
+        if existing is not None:
+            return self._reuse(existing, password)
         try:
             netio_device = esp_device_init.initialize_esp(
                 host, username, password, keep_alive, self, use_https, port, **kwargs
             )
-        except requests.exceptions.ConnectionError:
-            raise NotImplementedError
+        except requests.exceptions.ConnectionError as error:
+            raise CommunicationError(f"Couldn't connect to device {host}: {error}") from error
+        return self._adopt(netio_device)
+
+    def _connected(self, host: str, port: int | None, username: str, use_https: bool) -> NETIODevice | None:
+        """The device object this manager has for the user at this host, port and scheme, None without one."""
+        for device in self._connected_devices:
+            if (device.host, device.port, device.username, device.use_https) == (host, port, username, use_https):
+                return device
+        return None
+
+    @staticmethod
+    def _reuse(device: NETIODevice, password: str) -> NETIODevice:
+        """The device object the manager already has, logged in again when the password isn't the one it has."""
+        if password != device.password:
+            _ = device.login(device.username, password, logout=True)
+        return device
+
+    def _adopt(self, netio_device: NETIODevice) -> NETIODevice:
+        """
+        Takes a newly connected device object into the device list and returns it. When the manager already has an
+        object for the same device, by its serial number, and the same user and scheme, the new session is closed and
+        that object returned: the same device reached under another address.
+        """
+        if netio_device.sn_number:
+            for device in self._connected_devices:
+                same = (device.sn_number, device.username, device.use_https) == (
+                    netio_device.sn_number,
+                    netio_device.username,
+                    netio_device.use_https,
+                )
+                if same:
+                    netio_device.logout()
+                    return self._reuse(device, netio_device.password)
         self._connected_devices.append(netio_device)
         return netio_device
 

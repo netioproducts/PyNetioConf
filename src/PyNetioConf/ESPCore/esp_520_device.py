@@ -191,6 +191,9 @@ class ESP520Device(ESP500Device):
         # self.fw_version = self.get_version()
 
         _system_info = self.get_system_info()
+        # NetioManager creates the object before the serial number is known, and tells devices apart by it
+        if not self.sn_number and "deviceSN" in _system_info:
+            self.sn_number = str(_system_info["deviceSN"])
         self.output_count = _system_info["outputCount"]
         self.input_count = _system_info["inputCount"]
         self.supported_features["wifi"] = _system_info["wifiSupport"]

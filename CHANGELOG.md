@@ -9,6 +9,14 @@ and this project uses [PEP 440](https://peps.python.org/pep-0440/) version numbe
 
 ### Changed
 
+- `NetioManager.init_device()` returns the device object the manager already has for a device it is connected to as
+  the same user over the same scheme, in place of a second object and session: for the same host and port, and on
+  5.x firmware for the same device under another address, by its serial number. A changed password logs that object
+  in again. Another user still gets an object of their own. This breaks code that relied on two sessions of one user
+  through one manager.
+- `init_device()` raises `CommunicationError` when the device can't be reached; it raised a bare
+  `NotImplementedError`, which breaks code that caught that.
+- Device objects on 5.x firmware have the device's serial number in `sn_number`, which was empty.
 - A device on firmware 5.3.x gets an `ESP530Device`, a new class between `ESP520Device`, which now serves 5.2.x
   alone, and `ESP540Device`. It is an `ESP520Device` by inheritance; code that compares the exact class breaks.
 - `get_firmware_updates_list()`, `is_update_available()` and `update_firmware_online()` follow the device's
