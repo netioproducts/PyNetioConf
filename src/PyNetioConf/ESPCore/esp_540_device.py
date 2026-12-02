@@ -26,6 +26,8 @@ from ..constants import (
     NBUS_DISCOVER_SAVE,
     NBUS_DISCOVER_SEARCH,
     NBUS_DISCOVER_TIMEOUT,
+    NBUS_GROUP_INTERVAL,
+    NBUS_GROUP_SETTLE,
     OUTPUT_GROUP_COUNT,
     OUTPUT_POWER_UP_INTERVAL_MIN,
     OUTPUT_RESET_DELAY_MIN,
@@ -636,10 +638,13 @@ class ESP540Device(ESP530Device):
 
         self.logger.debug(f"Putting the NBUS device {device_sn} into output group {group_id} on device {self.host}")
         _ = ws_api.send_request(self, ws_type, ws_topic, ws_data)
-        # The device answers OK to a request it ignores, so the outputs' groups are read back
-        outputs = [int(item["id"]) for item in self.get_nbus_mapping() if item["deviceSN"] == device_sn]
-        groups = {int(item["id"]): int(item["groupId"]) for item in self.get_outputs_list()}
-        other = {output: groups[output] for output in outputs if groups[output] != group_id}
+        # The device answers OK to a request it ignores, so the outputs' groups are read back; they can follow a moment
+        # after the answer
+        other = self._nbus_outputs_not_in_group(device_sn, group_id)
+        deadline = perf_counter() + NBUS_GROUP_SETTLE
+        while other and perf_counter() < deadline:
+            sleep(NBUS_GROUP_INTERVAL)
+            other = self._nbus_outputs_not_in_group(device_sn, group_id)
         if other:
             raise DeviceError(
                 self.host,
@@ -648,6 +653,12 @@ class ESP540Device(ESP530Device):
                 "ConfigNotApplied",
                 f"the outputs of {device_sn} are in the groups {other}, not in {group_id}",
             )
+
+    def _nbus_outputs_not_in_group(self, device_sn: str, group_id: int) -> dict[int, int]:
+        """The outputs of the NBUS device that aren't in the group, each with the group it is in."""
+        outputs = [int(item["id"]) for item in self.get_nbus_mapping() if item["deviceSN"] == device_sn]
+        groups = {int(item["id"]): int(item["groupId"]) for item in self.get_outputs_list()}
+        return {output: groups[output] for output in outputs if groups[output] != group_id}
 
     @override
     @experimental("NBUS", "5.4.0")

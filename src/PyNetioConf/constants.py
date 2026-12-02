@@ -165,6 +165,8 @@ NBUS_DISCOVER_TIMEOUT = 35  # How long discover_nbus_devices waits for the devic
 NBUS_DISCOVER_SEARCH = 2  # The search itself, before any device found can report; under a second on the line
 NBUS_DISCOVER_INTERVAL = 1  # Time between two reads of nbus/devices while waiting
 NBUS_DISCOVER_SAVE = 1  # Time for the device to save the line once the devices have reported
+NBUS_GROUP_SETTLE = 2  # How long set_nbus_device_group waits for the outputs' groups to follow the device's answer
+NBUS_GROUP_INTERVAL = 0.2  # Time between two reads of the outputs' groups while waiting
 
 # WebSocket 5.0.0+ communication constants
 DEFAULT_REQUEST_QUEUE_LEN = 256  # Amount of normal request to keep for lookback

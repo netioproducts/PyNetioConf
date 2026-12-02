@@ -152,6 +152,8 @@ and this project uses [PEP 440](https://peps.python.org/pep-0440/) version numbe
 
 ### Fixed
 
+- `set_nbus_device_group()` reads the outputs' groups back for up to 2 s. It raised `DeviceError` (`ConfigNotApplied`)
+  for a group change the device applies a moment after its answer.
 - `system_reset()` waits up to 60 s for the device to restart and come back. It raised `CommunicationError` when the
   device restarted later than 5 s after the request. The constant `DEVICE_RESET_GRACE_PERIOD` is gone.
 - The waits for the restart after `set_server_settings()` and `import_config()` grow on Wi-Fi, over HTTPS and with a
