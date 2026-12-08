@@ -632,6 +632,11 @@ class ESPDevice(NETIODevice):
         response = esp_api.send_request(self, "setProtocol", {"id": 111, "action": "register", "token": token})
         self.logger.debug(f"Registering device {self.host} to cloud using token {token}, response: {response.json()}")
 
+    def remove_from_cloud(self) -> None:
+        raise NotImplementedError(
+            "remove_from_cloud is only available for devices 5.x.x and up, please update your device."
+        )
+
     # endregion
 
     # region URLAPI

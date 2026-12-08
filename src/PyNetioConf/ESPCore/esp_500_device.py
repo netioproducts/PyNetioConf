@@ -20,6 +20,9 @@ from xml.etree.ElementTree import Element
 from PyNetioConf.constants import (
     CLOUD_ACTION_COMMUNICATION_DELAY,
     CLOUD_DEFAULT_CONNECTION_WAIT,
+    CLOUD_NOT_ADDED,
+    CLOUD_REMOVE_INTERVAL,
+    CLOUD_REMOVE_TIMEOUT,
     WS_DEFAULT_TIMEOUT,
 )
 
@@ -2388,6 +2391,24 @@ class ESP500Device(NETIODevice):
         self.logger.debug(f"Registering to cloud with token {token} on device {self.host}")
         ws_api.send_request(self, ws_type, ws_topic, ws_data)
         sleep(CLOUD_ACTION_COMMUNICATION_DELAY)
+
+    @override
+    def remove_from_cloud(self) -> None:
+        ws_type = "SET"
+        ws_topic = "protocols/cloud/cmd"
+        ws_data = {"action": "remove", "token": "", "server": ""}
+
+        self.logger.debug(f"Removing device {self.host} from cloud")
+        _ = ws_api.send_request(self, ws_type, ws_topic, ws_data)
+        # The device asks the Cloud first and reads as not registered once it answers
+        deadline = monotonic() + CLOUD_REMOVE_TIMEOUT
+        while self.get_cloud_state()["email"] != CLOUD_NOT_ADDED:
+            if monotonic() >= deadline:
+                raise CommunicationError(
+                    f"Device {self.host} still reads as registered to NETIO Cloud {CLOUD_REMOVE_TIMEOUT} s after the "
+                    "request to remove it"
+                )
+            sleep(CLOUD_REMOVE_INTERVAL)
 
     @override
     def set_on_premise(self, url: str) -> None:

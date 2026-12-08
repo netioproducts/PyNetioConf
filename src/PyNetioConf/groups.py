@@ -160,6 +160,7 @@ GROUPED: dict[str, str] = {
     "set_cloud_state": "protocols.cloud.set_state",
     "set_on_premise": "protocols.cloud.set_on_premise",
     "register_to_cloud": "protocols.cloud.register",
+    "remove_from_cloud": "protocols.cloud.remove",
     "get_urlapi_state": "protocols.urlapi.get_state",
     "set_urlapi_state": "protocols.urlapi.set_state",
     "get_modbus_state": "protocols.modbus.get_state",
@@ -303,6 +304,14 @@ class Cloud(_Group):
         Full documentation: `NETIODevice.register_to_cloud`.
         """
         self._device.register_to_cloud(token)
+
+    def remove(self) -> None:
+        """
+        Remove the device from NETIO Cloud, as the web interface's "Remove device" button does.
+
+        Full documentation: `NETIODevice.remove_from_cloud`.
+        """
+        self._device.remove_from_cloud()
 
 
 class UrlApi(_Group):

@@ -122,6 +122,9 @@ and this project uses [PEP 440](https://peps.python.org/pep-0440/) version numbe
   device without NBUS for the settings and the discover.
 - On an NBUS master, the output methods take the clients' outputs, and `set_outputs_unified()` switches them too; the
   input methods take the clients' inputs. `output_count` and `input_count` stay the device's own.
+- `remove_from_cloud()` (`protocols.cloud.remove()`) removes the device from NETIO Cloud, as the web interface's
+  "Remove device" button does, on 5.x firmware. NETIO Cloud has to be enabled. It returns once the device reads as not
+  registered, and raises `CommunicationError` when it doesn't within 30 s.
 
 ### Changed
 

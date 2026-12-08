@@ -1574,6 +1574,21 @@ class NETIODevice(ABC):
         """
         pass
 
+    @abstractmethod
+    def remove_from_cloud(self) -> None:
+        """
+        Remove the device from NETIO Cloud, as the web interface's "Remove device" button does.
+
+        NETIO Cloud has to be enabled: a disabled one answers the request without removing anything. Returns once the
+        device reads as not registered, at once for a device that isn't.
+
+        Raises
+        ------
+        CommunicationError
+            The device still reads as registered CLOUD_REMOVE_TIMEOUT seconds after the request.
+        """
+        pass
+
     # endregion
 
     # region URLAPI

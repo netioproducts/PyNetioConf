@@ -12,6 +12,10 @@ WS_RECONNECT_INTERVAL = 10  # Minimum time between the starts of two reconnects
 
 CLOUD_DEFAULT_CONNECTION_WAIT = 10  # Cloud backend communication before connecting TODO: check the lock
 CLOUD_ACTION_COMMUNICATION_DELAY = 3  # TODO: Check the lock
+# remove_from_cloud: the device asks NETIO Cloud to remove it, and reads as not registered once the Cloud answers
+CLOUD_NOT_ADDED = "NOT ADDED"  # The email the Cloud state reads for a device that isn't registered
+CLOUD_REMOVE_TIMEOUT = 30  # How long remove_from_cloud waits for the device to read as not registered
+CLOUD_REMOVE_INTERVAL = 1  # Time between two reads of the Cloud state while waiting
 
 # system_reset: the device restarts about 3 s after the request, a busy one later, and is reachable again about 10 s
 # after that
