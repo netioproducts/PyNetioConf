@@ -1,31 +1,28 @@
+"""
+Updates the firmware of several devices, each from its own firmware file.
+
+Set DEVICES below, then run it from the PyNetioConf folder with `uv run examples/update_multiple_devices.py`. The
+devices are updated one after another, each taking several minutes.
+"""
+
 from PyNetioConf import NetioManager
 
-# We start by creating a NetioManager class that will manage all the devices and their sessions as they update.
-netio_manager = NetioManager()
-
-# Now let's create a list of all the devices we want to update, to update a device we need 4 things: IP, username,
-# password, and the firmware file
-
-# For this example let's update all devices to the same firmware, but you can pick and choose by changing the FW_FILE
-# in each device definition.
-FW_FILE = "/path/to/firmware.package"
-
-DEVICE_LIST = [
-    ("192.168.1.10", "admin", "admin", FW_FILE),
-    ("192.168.1.11", "admin", "admin", FW_FILE),
-    ("192.168.1.12", "admin", "admin", FW_FILE),
-    ("192.168.1.13", "admin", "admin", FW_FILE),
+# The host, username, password and firmware file of each device
+DEVICES = [
+    ("192.168.1.10", "admin", "admin", "/path/to/firmware.package"),
+    ("192.168.1.11", "admin", "admin", "/path/to/firmware.package"),
+    ("192.168.1.12", "admin", "admin", "/path/to/other_firmware.package"),
+    ("192.168.1.13", "admin", "admin", "/path/to/other_firmware.package"),
 ]
 
-# Now all we need to do is update the devices
-for device_info in DEVICE_LIST:
-    device = netio_manager.init_device(device_info[0], device_info[1], device_info[2])
-    # We check the device version before upgrading the firmware
+# The manager creates the device objects, and the new ones after the updates
+manager = NetioManager()
+
+for host, username, password, firmware_path in DEVICES:
+    device = manager.init_device(host, username, password)
     old_version = device.system.get_version()
-    # print(old_version) # We can print it to check it before the update
-    # Then we run the device update, note that this might take quite a while depending on the device
-    with open(FW_FILE, "rb") as fw:
-        device = device.firmware.update(fw)
-    # And after all that is done we compare the device version again.
+    # Returns the device object for the new firmware: use it in place of the old one
+    device = device.firmware.update(firmware_path)
     new_version = device.system.get_version()
-    print(f"Updated device with host: {device_info[0]} from {old_version} to {new_version}.")
+    print(f"Updated {host} from {old_version} to {new_version}")
+    device.logout()

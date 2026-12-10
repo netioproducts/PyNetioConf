@@ -1,11 +1,22 @@
+"""
+Connects a device to AWS IoT Core over MQTT, authenticated by a client certificate.
+
+Needs firmware 5.x. Before running it, disable MQTT on the device: the key and the certificates have to be uploaded
+while MQTT is disabled. On firmware older than 5.4.0 the device certificate file has to be at least as long as the CA
+file.
+
+Set the constants below, then run it from the PyNetioConf folder with
+`uv run examples/connect_to_aws_mqtt_with_cert.py`. The private key and the device certificate come from AWS, for
+example in the connect package it offers for a thing; the script downloads Amazon's root CA certificate itself.
+"""
+
 import requests
 
 from PyNetioConf import NetioManager
 
 # import json # Only needed if reading MQTT configuration from a file
 
-# Create an instance of the device we want to connect to the AWS IoT cloud.
-
+# The device to connect to AWS IoT Core
 DEVICE_IP = "192.168.1.17"
 USERNAME = "admin"
 PASSWORD = "admin"
@@ -14,15 +25,15 @@ PASSWORD = "admin"
 nm = NetioManager()
 netio_device = nm.init_device(DEVICE_IP, USERNAME, PASSWORD)
 
-# To connect to AWS we're going to need valid certificates from AWS uploaded to the device first
-# For this I'm going to assume the contents of the connect package you can download from AWS, but
-# you can easily use the manually downloaded keys/certificates.
+# The device connects to AWS with the private key, the device certificate and Amazon's root CA certificate, which are
+# uploaded first, as PEM text, with MQTT disabled (see above). The device uses them only with "clientcert": True in the
+# MQTT configuration below, and takes them up with the next configuration it gets.
 
 PRIVATE_KEY_PATH = "/path/to/private.key"
 DEVICE_CERTIFICATE_PATH = "/path/to/device/cert.pem"
 # ROOT_CA_CERTIFICATE_PATH = "/path/to/root/ca.pem" # Root CA can be downloaded directly from Amazon
 
-# Upload the device key and certificate we get from the connection package
+# The device's private key and certificate from AWS
 with open(PRIVATE_KEY_PATH) as private_key:
     key = private_key.read()
     netio_device.protocols.mqtt.upload_client_key(key)
@@ -31,22 +42,19 @@ with open(DEVICE_CERTIFICATE_PATH) as device_cert:
     certificate = device_cert.read()
     netio_device.protocols.mqtt.upload_client_certificate(certificate)
 
-# To upload the Amazon CA certificate, we're going to download it from Amazon's cloud, but
-# the same procedure as the device key/certificate could be used if you have the file downloaded
+# Amazon's root CA certificate, downloaded from Amazon; a downloaded file can be read and uploaded like the ones above
 root_ca = requests.get("https://www.amazontrust.com/repository/AmazonRootCA1.pem").text
 netio_device.protocols.mqtt.upload_ca_certificate(root_ca)
 
-# Now that we have the certificates in place, we need to enable the MQTT protocol and set our configuration
-# To do this we can either load a configuration from a file, or use on in place, for this example I'm going
-# to use a dict, so it can be contained in a single file
+# The MQTT configuration can come from a file or, as here, from a dict in the script
 
 # MQTT_CONFIG_PATH = "/path/to/config.json"
 # device_config = json.load(MQTT_CONFIG_PATH) # Use this if you have a configuration file
 
+# The AWS IoT endpoint of your account
 MQTT_BROKER = "mqtt.broker.address.com"
 
-# Please make sure that your configuration is valid, and that the clientid and topics match your policies
-# if you have any policies active on AWS.
+# The client ID and the topics have to be allowed by the AWS IoT policy attached to the device certificate
 device_config = {
     "broker": {
         "clientid": "netio${DEVICE_SN}",
@@ -74,7 +82,5 @@ device_config = {
     ],
 }
 
-# Now we upload the config to the device and enable the MQTT protocol
+# Sets the configuration and enables MQTT; the device then connects to AWS IoT Core
 netio_device.protocols.mqtt.set_state(True, device_config)
-
-# That's it, we now have a device connected to Amazon's IoT cloud

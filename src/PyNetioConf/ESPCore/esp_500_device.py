@@ -1,5 +1,5 @@
 """
-Implementation specifics for ESP devices with the firmware 5.0.x.
+ESP500Device, the device class for firmware 5.1.x and the base of the newer 5.x classes, with the checks they share.
 """
 
 import atexit
@@ -226,7 +226,7 @@ def _own_port(use_https: bool, port: int) -> int | None:
 
 
 def _check_syslog_server(value: Any) -> None:
-    """Raises InvalidParameterValueError unless value is an IPv4 address or empty: the firmware takes no hostname."""
+    """Raises InvalidParameterValueError unless value is an IPv4 address or empty: the firmware takes no host name."""
     if isinstance(value, str) and not value:
         return
     try:
@@ -252,7 +252,7 @@ def _check_block_name(name: Any, kind: str) -> None:
     """
     if not isinstance(name, str) or not 1 <= len(name.encode()) <= BLOCK_NAME_MAX or "/" in name:
         raise InvalidParameterValueError(
-            f"The {kind} name has to be a string of 1 to {BLOCK_NAME_MAX} characters without '/', not {name!r}"
+            f"The {kind} name has to be a string of 1 to {BLOCK_NAME_MAX} bytes as UTF-8 without '/', not {name!r}"
         )
 
 
@@ -345,11 +345,17 @@ def _mqtt_text(parent: dict[str, Any], key: str, where: str) -> None:
 
 
 def _check_mqtt_qos(entry: dict[str, Any], where: str) -> None:
+    """Raises InvalidParameterValueError unless the entry's qos, when it has one, is 0, 1 or 2."""
     if "qos" in entry and _mqtt_number(entry["qos"]) not in (0, 1, 2):
         raise InvalidParameterValueError(f"MQTT config, {where}: 'qos' has to be 0, 1 or 2, not {entry['qos']!r}")
 
 
 def _check_mqtt_events(entry: dict[str, Any], where: str) -> None:
+    """
+    Raises InvalidParameterValueError for an event of the entry without a known type, or without what its type needs:
+    a period of at least MQTT_TIMER_PERIOD_MIN for a timer, a source for the others, and a number as delta for a delta
+    event.
+    """
     for number, event in enumerate(_mqtt_entries(entry, "events", where), 1):
         at = f"{where}, event {number}"
         # The firmware needs a type
@@ -368,6 +374,7 @@ def _check_mqtt_events(entry: dict[str, Any], where: str) -> None:
 
 
 def _check_mqtt_broker(broker: Any) -> None:
+    """Raises InvalidParameterValueError for a broker config that the firmware doesn't apply or can't connect with."""
     where = "broker"
     if not isinstance(broker, dict):
         raise InvalidParameterValueError("MQTT config: 'broker' has to be an object")
@@ -382,7 +389,7 @@ def _check_mqtt_broker(broker: Any) -> None:
             raise InvalidParameterValueError(f"MQTT config, {where}: {key!r} has to be true or false")
     if broker["protocol"] not in MQTT_PROTOCOLS:
         raise InvalidParameterValueError(f"MQTT config, {where}: 'protocol' has to be one of {MQTT_PROTOCOLS}")
-    # The firmware adds an "s" for ssl, and "mqttss" connects nowhere
+    # ssl true already connects over TLS: with the protocol "mqtts" as well, the device connects nowhere
     if broker["protocol"] == "mqtts" and "ssl" in broker and broker["ssl"]:
         raise InvalidParameterValueError(f"MQTT config, {where}: use the protocol 'mqtts' or 'ssl' true, not both")
     if "clientid" in broker and (
@@ -462,8 +469,9 @@ def _check_mqtt_config(config: Any) -> None:
         where = f"subscribe entry {number}"
         _mqtt_text(entry, "topic", where)
         _mqtt_text(entry, "target", where)
-        # The firmware needs an action to remove the entry. A number is what the ACTION targets take, and what the
-        # device returns for a string of digits
+        # The firmware needs an action in every entry: it doesn't handle an entry without one when MQTT is disabled or
+        # the config is replaced. A number is what the ACTION targets take, and what the device returns for a string of
+        # digits
         if (
             "action" not in entry
             or isinstance(entry["action"], bool)
@@ -491,7 +499,13 @@ def _auth_or_current(auth: tuple[str, str] | None, current: dict[str, Any], pref
 
 class ESP500Device(NETIODevice):
     """
-    A class to control ESP devices with the firmware 5.1.x.
+    Controls a device with firmware 5.1.x over the WebSocket API, and is the base of the classes for newer 5.x
+    firmware.
+
+    On 5.1.x, files are uploaded by HTTP POST, and `system.import_config()` and `firmware.update()` work over HTTP only.
+    `ping()` answers True without a request, and the keep-alive sends nothing. `system.export_config()` returns the
+    configuration as 5.1.x exports and imports it, `{"config": {...}}`. `system.reset()` and `system.locate()` raise
+    FeatureNotSupported. Before 5.4.0 the output group and NBUS methods raise it, and `nbus.supported()` answers False.
     """
 
     # The time zones set_system_datetime() takes
@@ -513,30 +527,28 @@ class ESP500Device(NETIODevice):
         **kwargs: Any,
     ):
         """
-        Creates the device object for a NETIO device running firmware 5.1.x. This is normally not called
-        directly: NetioManager.init_device detects the firmware version, opens and authenticates the WebSocket
-        connection, and passes that connection state in through kwargs.
+        Creates the device object for a device with firmware 5.1.x.
 
-        The 5.x.x versions of Netio firmware have been severely redesigned, which includes the entirety of the API
-        used to communicate with the device. Therefore this init is completely separate from the base classes and
-        does not call super().__init__. If the base NETIODevice class gets updated, this has to be updated
-        accordingly.
+        NetioManager.init_device() normally creates it: it detects the firmware version, opens and authenticates the
+        WebSocket connection, and passes that connection state in through kwargs. The init doesn't call
+        NETIODevice's, and ESP520Device and ESP540Device have copies of it: a change goes into all three.
 
         Parameters
         ----------
         host : str
-            IP address or hostname of the device, without any URL parts such as 'http://'.
+            IP address or host name of the device, without any URL parts such as 'http://'.
         username : str
-            Username to log in with. Note that many actions require administrator privileges.
+            Username to log in with. Many methods need privileges beyond can_login.
         password : str
             Password for the user.
         sn_number : str
-            Serial number of the device. NetioManager passes an empty string; the 5.x classes don't use it.
+            Serial number of the device. When it is empty, as NetioManager passes it, the init reads it from the
+            device: NetioManager tells devices apart by it.
         hostname : str
-            Network hostname of the device. NetioManager passes an empty string; the 5.x classes don't use it.
+            Network host name of the device. NetioManager passes an empty string; the 5.x classes don't use it.
         keep_alive : bool
-            Start the keep-alive thread. On 5.1.x firmware the keep-alive is a stub that only logs a debug
-            message; devices running 5.2.x and up ping the device every 120 seconds.
+            Start the keep-alive thread. On 5.1.x the keep-alive only logs a debug message; on 5.2.x and newer it
+            pings the device every 120 seconds.
         netio_manager : NetioManager | None
             The NetioManager instance the device belongs to. Used after a firmware update to replace the object
             with the class that matches the new firmware version.
@@ -563,6 +575,8 @@ class ESP500Device(NETIODevice):
             device_version : tuple[int, int, int]
                 Firmware version of the device as (major, minor, patch). Also selects the API dialect: on 5.4.x and
                 newer, requests use GET instead of SUBSCRIBE. Default (5, 1, 3).
+            port : int | None
+                The port of the device's web server, None for the scheme's own, 80 or 443. Default None.
             ssl_options : dict[str, Any]
                 The TLS settings whenever the connection is (re)opened over wss://: "context", an ssl.SSLContext,
                 or without it the keys ws_transport.ssl_context_of() takes.
@@ -588,12 +602,7 @@ class ESP500Device(NETIODevice):
 
             disable_warnings(category=InsecureRequestWarning)
 
-        # Before we start dealing with websocket communication past initiation we create a deque for the responses.
-        # This is mainly to mitigate potential desynchronization between the device requests and the library posting
-        # them.
-        # This is mostly due to SUBSCRIBE topics sending events which we don't react to given the request-response
-        # architecture
-        # of PyNetioConf. PING PONG topics also cause potential desynchronization
+        # The last replies the connection read, the PONGs apart from the rest
         self._request_queue = deque(maxlen=DEFAULT_REQUEST_QUEUE_LEN)
         self._pong_queue = deque(maxlen=DEFAULT_KEEP_ALIVE_QUEUE_LEN)
         self._ws_lock = threading.RLock()
@@ -608,7 +617,6 @@ class ESP500Device(NETIODevice):
         self._firmware_list: list[dict[str, Any]] | None = None
         self._firmware_list_time = 0.0
 
-        # Init from base ESP Device
         self.ws: Connection | None = kwargs.get("ws_connection", None)
         ws_api.connection_opened(self)
         self.logger = logging.getLogger(__name__)
@@ -617,8 +625,6 @@ class ESP500Device(NETIODevice):
             self.session_id = "TODO AUTH"
         else:
             self.session_id = self.login(username, password)
-        # self.supported_features = self.get_features()
-        # self.output_count: int = self.supported_features["outputCount"]
         try:
             self.user_permissions = self.get_user_privileges(username)
         except (CommunicationError, DeviceError, ElementNotFound):
@@ -632,11 +638,9 @@ class ESP500Device(NETIODevice):
             self._ka_thread.start()
         atexit.register(self._cleanup)
 
-        # New Init
         # Logger of the module the class is defined in, so it stays under the package hierarchy for subclasses too
         self.logger = logging.getLogger(type(self).__module__)
         self.netio_manager = netio_manager
-        # self.fw_version = self.get_version()
 
         _system_info = self.get_system_info()
         # NetioManager creates the object before the serial number is known, and tells devices apart by it
@@ -664,9 +668,9 @@ class ESP500Device(NETIODevice):
         return wifi and not ethernet
 
     def _keep_alive(self) -> None:
+        """Logs a debug message and sends nothing: the keep-alive of 5.1.x."""
         self.logger.debug(
-            f"Keep-alive stub called for device {self.host}, keep-alive functianolity is restored on devices running "
-            "5.2.x and up, please update."
+            f"Keep-alive on device {self.host} sends nothing: PyNetioConf pings firmware 5.2.0 and newer."
         )
 
     @override
@@ -695,7 +699,7 @@ class ESP500Device(NETIODevice):
                     self._ka_thread.join()
                     self.logger.debug("Disabled keep-alive thread due to new login process.")
 
-                self.logger.debug(f"{self.host} websocket connection attempt {attempt + 1}/{try_count}")
+                self.logger.debug(f"{self.host} WebSocket connection attempt {attempt + 1}/{try_count}")
                 try:
                     self.ws = connect_device(self.host, self.use_https, self.ssl_options, self.port)
                     ws_api.connection_opened(self)
@@ -704,7 +708,7 @@ class ESP500Device(NETIODevice):
                     sleep(1)
                     continue
 
-                self.logger.debug(f"Succesfully connected to {self.host}")
+                self.logger.debug(f"Successfully connected to {self.host}")
                 self.ws.settimeout(WS_DEFAULT_TIMEOUT)
                 self.ws_req_id = 0
                 reconnected = True
@@ -720,7 +724,7 @@ class ESP500Device(NETIODevice):
                     password,
                 )
             except CommunicationError:
-                self.logger.debug(f"Login to {self.host} failed on {attempt + 1}/{try_count}")
+                self.logger.debug(f"Logging in to {self.host} failed on {attempt + 1}/{try_count}")
                 # The next attempt opens a new connection, the device would keep a session for this one
                 ws_api.close_connection(self.ws, graceful=False)
                 self.ws = None
@@ -910,6 +914,7 @@ class ESP500Device(NETIODevice):
         reset_delay: int | None = None,
         schedule_id: int | None = None,
     ) -> None:
+        """Sends the output's config, the fields not given as the device has them."""
         ws_type = "SET"
         ws_topic = f"outputs/id/{output_id}/config"
 
@@ -927,9 +932,8 @@ class ESP500Device(NETIODevice):
 
     def _require_user(self, username: str) -> None:
         """
-        Raises ElementNotFound when the user is not on the device. The check goes through users/list, because
-        requesting the config of a user that doesn't exist restarts firmware 5.4.0. The logged-in user is not
-        checked.
+        Raises ElementNotFound when the user is not on the device. The check goes through users/list: firmware 5.4.0
+        doesn't handle a config request for a user that doesn't exist. The logged-in user is not checked.
         """
         if username != self.username and username not in self.get_users():
             raise ElementNotFound(f"User {username} not found on device {self.host}")
@@ -967,6 +971,7 @@ class ESP500Device(NETIODevice):
         return {privilege: privilege in privileges for privilege in USER_PRIVILEGES}
 
     def _require_config(self, current: dict[str, Any], config_name: str) -> dict[str, Any]:
+        """Returns current, a config the device returned, and raises CommunicationError when it is empty."""
         if not current:
             message = f"Device {self.host} returned no {config_name} configuration, settings were left unchanged"
             self.logger.error(message)
@@ -974,9 +979,10 @@ class ESP500Device(NETIODevice):
         return current
 
     def _check_socket_index(self, socket_index: int) -> None:
+        """Raises InvalidSocketIndex unless socket_index is from 1 to output_count."""
         if socket_index < 1 or socket_index > self.output_count:
             raise InvalidSocketIndex(
-                f"You tried to access socket with id {socket_index}, the device supports <1;{self.output_count}>."
+                f"You tried to access output with id {socket_index}, the device supports <1;{self.output_count}>."
             )
 
     @override
@@ -1541,13 +1547,11 @@ class ESP500Device(NETIODevice):
 
     @override
     def get_json(self, json_auth: tuple[str, str]) -> dict[str, Any]:
-        # TODO: Implement get_json for 5.0.0+ firmware
-        raise NotImplementedError("get_json is not yet implemented for 5.0.0+ firmware")
+        raise NotImplementedError("PyNetioConf doesn't implement protocols.json.read() for firmware 5.x yet")
 
     @override
     def get_xml(self, xml_auth: tuple[str, str]) -> Element:
-        # TODO: Implement get_xml for 5.0.0+ firmware
-        raise NotImplementedError("get_xml is not yet implemented for 5.0.0+ firmware")
+        raise NotImplementedError("PyNetioConf doesn't implement protocols.xml.read() for firmware 5.x yet")
 
     @override
     def get_telnet_api_state(self) -> dict[str, Any]:
@@ -1640,7 +1644,9 @@ class ESP500Device(NETIODevice):
 
         self.logger.debug(f"Setting Netio Push API state on device {self.host}")
         if push_protocol is not None:
-            push_protocol = _choice_value(PushProtocol, push_protocol.upper(), "push_protocol")
+            # A name is taken in any case; anything else goes to the check as it is, which refuses it
+            given = push_protocol.upper() if isinstance(push_protocol, str) else push_protocol
+            push_protocol = _choice_value(PushProtocol, given, "push_protocol")
         current = self._require_config(self.get_netio_push_api_state(), "Netio Push API")
         protocol_data: dict[str, Any] = {
             "enable": _value_or_current(protocol_enabled, current, "enable"),
@@ -1648,7 +1654,7 @@ class ESP500Device(NETIODevice):
             "delta": _value_or_current(delta, current, "delta"),
             "period": _value_or_current(period, current, "period"),
         }
-        # The device doesn't report the push format, so only send it when given.
+        # Firmware before 5.4.0 doesn't report the push format, so it is sent only when given
         if push_protocol is not None:
             protocol_data["protocol"] = push_protocol
         _ = ws_api.send_request(self, ws_type, ws_topic, protocol_data)
@@ -1676,6 +1682,10 @@ class ESP500Device(NETIODevice):
         priv_protocol: str | None = None,
         priv_key: str | None = None,
     ) -> None:
+        """
+        Sends the SNMP settings as version "v1-2" when version is "v1,2c" or "v1-2", else as "v3", the ones not given
+        as the device has them.
+        """
         ws_type = "SET"
         ws_topic = "protocols/snmp/config"
 
@@ -1801,7 +1811,7 @@ class ESP500Device(NETIODevice):
     def get_measurement(self) -> list[dict[str, Any]]:
         """
         Deprecated, use get_outputs_data(), which this returns. It used to return the device's whole reply to
-        outputs/measure. Removed in PyNetioConf 1.0.
+        outputs/measure. To be removed in PyNetioConf 1.0.
         """
         warnings.warn(
             "get_measurement() is deprecated and will be removed in PyNetioConf 1.0, use get_outputs_data()",
@@ -1848,14 +1858,14 @@ class ESP500Device(NETIODevice):
         ws_type = "SUBSCRIBE"
         ws_topic = "protocols/mqtt/config"
 
-        self.logger.debug(f"Getting MQTT flex state on device {self.host}")
+        self.logger.debug(f"Getting MQTT Flex state on device {self.host}")
         state: dict[str, Any] = ws_api.send_request(self, ws_type, ws_topic)["data"]
         if not state:
             return state
         try:
             config: Any = json.loads(state["config"])
         except (TypeError, ValueError):
-            # TypeError: short of memory the device returns null in place of the config
+            # TypeError: the device can return null in place of the config
             raise CommunicationError(f"Device {self.host} returned an MQTT config that isn't JSON") from None
         return {**state, "config": config}
 
@@ -1892,10 +1902,10 @@ class ESP500Device(NETIODevice):
         ws_type = "SUBSCRIBE"
         ws_topic = "protocols/mqtt/config"
 
-        self.logger.debug(f"Setting MQTT flex state to {state} on device {self.host}")
+        self.logger.debug(f"Setting MQTT Flex state to {state} on device {self.host}")
         config_text = _mqtt_config_text(config) if config is not None else None
         # Read unparsed: the config the device has goes back as the string it sent
-        current = self._require_config(ws_api.send_request(self, ws_type, ws_topic)["data"], "MQTT flex")
+        current = self._require_config(ws_api.send_request(self, ws_type, ws_topic)["data"], "MQTT Flex")
         if config_text is None and not isinstance(current["config"], str):
             raise CommunicationError(f"Device {self.host} returned no MQTT config to send back with the state")
         ws_type = "SET"
@@ -1903,7 +1913,8 @@ class ESP500Device(NETIODevice):
             "enable": _value_or_current(state, current, "enable"),
             "config": config_text if config_text is not None else current["config"],
         }
-        # Sent once: a config the device can't handle would restart it again with every repeat
+        # Sent once: a config SET that got no reply can be one the device doesn't handle, and a repeat would meet it
+        # again
         _ = ws_api.send_request(self, ws_type, ws_topic, ws_data, resend=False)
         sleep(1)
         if config is not None:
@@ -1913,19 +1924,27 @@ class ESP500Device(NETIODevice):
 
     def _require_mqtt_stored(self, config: dict[str, Any]) -> None:
         """
-        Raises DeviceError with the code ConfigNotApplied when the device holds another config than the one sent. It
+        Raises DeviceError with the code ConfigNotApplied when the device holds another config than the one sent, or
+        returns none for MQTT_APPLY_TIMEOUT seconds, and CommunicationError when it returns no MQTT state. The device
         answers OK to a config it then fails to write, and keeps the one before.
         """
         ws_type = "SUBSCRIBE"
         ws_topic = "protocols/mqtt/config"
         deadline = perf_counter() + MQTT_APPLY_TIMEOUT
         while True:
-            state = self._require_config(ws_api.send_request(self, ws_type, ws_topic)["data"], "MQTT flex")
+            state = ws_api.send_request(self, ws_type, ws_topic)["data"]
+            if not state:
+                message = (
+                    f"Device {self.host} returned no MQTT Flex configuration after the SET, so whether it stored the "
+                    "config that was set can't be checked"
+                )
+                self.logger.error(message)
+                raise CommunicationError(message)
             held_text = state["config"]
             if isinstance(held_text, str) and held_text:
                 break
-            # Short of memory the device returns null or nothing for the config: for a moment while it stores the
-            # config, or for good when it failed to
+            # The device can return null or nothing for the config: for a moment while it stores the config, or for
+            # good when it failed to
             if perf_counter() >= deadline:
                 reason = "The device answered OK, but returns no config"
                 raise DeviceError(self.host, "SET", ws_topic, "ConfigNotApplied", reason)
@@ -1976,7 +1995,7 @@ class ESP500Device(NETIODevice):
         ws_data: dict[str, Any] = {}
         with open(keyfile, "rb") as f:
             content = _check_pem(f.read(), True, "HTTPS private key")
-        self.logger.debug(f"Uploading https private key for https to device {self.host}.")
+        self.logger.debug(f"Uploading HTTPS private key to device {self.host}.")
         endpoint_data = ws_api.send_request(self, ws_type, topic, ws_data)
         endpoint = endpoint_data["data"]["uploadPath"]
         esp_api.send_file(self, endpoint, content)
@@ -1987,7 +2006,7 @@ class ESP500Device(NETIODevice):
         ws_data = {}
         with open(certfile, "rb") as f:
             content = _check_pem(f.read(), False, "HTTPS certificate")
-        self.logger.debug("Uploading https certificate for https.")
+        self.logger.debug(f"Uploading HTTPS certificate to device {self.host}.")
         endpoint_data = ws_api.send_request(self, ws_type, topic, ws_data)
         endpoint = endpoint_data["data"]["uploadPath"]
         esp_api.send_file(self, endpoint, content)
@@ -2038,7 +2057,7 @@ class ESP500Device(NETIODevice):
         if self.use_https:
             raise FeatureNotSupported(
                 f"{what} over HTTPS is only supported on firmware 5.2.0 and newer. Switch the web server of "
-                f"{self.host} to HTTP with set_server_settings() first."
+                f"{self.host} to HTTP with network.set_server_settings() first."
             )
 
     def _web_server_after_import(self, data: dict[str, Any]) -> tuple[bool, int | None]:
@@ -2127,14 +2146,20 @@ class ESP500Device(NETIODevice):
 
     def _device_after_firmware_upload(self, requested: float, before: str) -> NETIODevice:
         """
-        Waits until the device has restarted on a firmware upload and returns its new device object. requested is the
-        perf_counter() time the upload started, before the _firmware_running() from before it.
+        Waits until the device has restarted after a firmware upload and returns its new device object.
+
+        Parameters
+        ----------
+        requested : float
+            The perf_counter() time the upload started.
+        before : str
+            What _firmware_running() gave before the upload.
 
         Raises
         ------
         CommunicationError
-            The device didn't restart, or didn't come back, within FIRMWARE_UPLOAD_RESTART_TIMEOUT seconds after the
-            upload ended.
+            The device has no NetioManager, or didn't restart or come back within FIRMWARE_UPLOAD_RESTART_TIMEOUT
+            seconds after the upload ended, a wait that is longer on Wi-Fi, over HTTPS and with a slow device.
         """
         if not isinstance(self.netio_manager, NetioManager):
             raise CommunicationError(f"Device {self.host} has no NetioManager to create its device object")
@@ -2163,7 +2188,7 @@ class ESP500Device(NETIODevice):
 
     @override
     def ping(self) -> bool:
-        self.logger.warning("Device pinging is not supported on 5.0.x to 5.1.x, please update your device.")
+        self.logger.debug(f"Taking device {self.host} as reachable without a request: firmware 5.1.x isn't pinged")
         return True
 
     @override
@@ -2211,8 +2236,8 @@ class ESP500Device(NETIODevice):
         self.logger.debug(f"Setting Wi-Fi static address on device {self.host}")
         if hostname is not None:
             self.logger.warning(
-                f"The hostname of device {self.host} is taken from the device name "
-                "on 5.0.0+ firmware and was not changed, use rename_device to change it"
+                f"The host name of device {self.host} is taken from the device name "
+                "on firmware 5.1.0 and newer and was not changed, use system.rename() to change it"
             )
         netwifi_res = ws_api.send_request(self, ws_type, ws_topic)
         netwifi_data = self._require_config(netwifi_res.get("data", {}), "Wi-Fi network")
@@ -2270,8 +2295,8 @@ class ESP500Device(NETIODevice):
         if port is not None:
             self.logger.warning(
                 f"The port of device {self.host} is not part of the system settings "
-                "on 5.0.0+ firmware and was not changed, "
-                "use set_server_settings to change it"
+                "on firmware 5.1.0 and newer and was not changed, "
+                "use network.set_server_settings() to change it"
             )
         if device_name is not None and (
             not isinstance(device_name, str) or not 1 <= len(device_name) <= DEVICE_NAME_MAX
@@ -2425,13 +2450,14 @@ class ESP500Device(NETIODevice):
         raise FeatureNotSupported("Netio Push on demand is not supported on firmware 5.1.0 and newer.")
 
     def _cleanup(self) -> None:
+        """Stops the keep-alive thread and closes the connection, at exit."""
         try:
             if self._ka_thread:
                 self._ka_thread.cancel()
                 self._ka_thread.join()
                 self.logger.debug("Disabled keep-alive thread.")
         except AttributeError:
-            pass  # No need to clean up a non existant thread
+            pass  # No keep-alive thread to stop
         # Shut down without waiting for the device's reply, so exiting isn't held up by a device that stopped answering
         ws_api.close_connection(self.ws, graceful=False)
         self.ws = None
@@ -2452,12 +2478,14 @@ class ESP500Device(NETIODevice):
         return self.get_input_list()["items"][input_id - 1]
 
     def _check_input_index(self, input_id: int) -> None:
+        """Raises InvalidSocketIndex unless input_id is from 1 to input_count."""
         if input_id < 1 or input_id > self.input_count:
             raise InvalidSocketIndex(
                 f"You tried to access input with id {input_id}, the device supports <1;{self.input_count}>."
             )
 
     def _set_input_config(self, input_id: int, name: str | None = None, temperature_unit: str | None = None) -> None:
+        """Sends the input's config, the fields not given as the device has them."""
         ws_topic = f"inputs/inputs/{input_id}/config"
         ws_type = "SUBSCRIBE"
 
@@ -2499,7 +2527,6 @@ class ESP500Device(NETIODevice):
         response = ws_api.send_request(self, ws_type, ws_topic)
         return response.get("data", {})
 
-    # TODO: Timezone documentation
     @override
     def set_system_datetime(
         self,
@@ -2520,14 +2547,15 @@ class ESP500Device(NETIODevice):
             )
         if timezone is not None and (not isinstance(timezone, str) or timezone not in self._timezones):
             raise InvalidParameterValueError(
-                f"Firmware {self.version[0]}.{self.version[1]}.x has no timezone {timezone!r}, it has "
+                f"Firmware {self.version[0]}.{self.version[1]}.x has no time zone {timezone!r}, it has "
                 f"{', '.join(sorted(self._timezones))}"
             )
         if time is not None and (
             isinstance(time, bool) or not isinstance(time, int) or not 0 <= time <= DEVICE_TIME_MAX
         ):
             raise InvalidParameterValueError(
-                f"The time is a Unix timestamp and has to be a whole number from 0 to {DEVICE_TIME_MAX}, not {time!r}"
+                f"The time is the device's local time in seconds since the epoch and has to be a whole number from 0 "
+                f"to {DEVICE_TIME_MAX}, not {time!r}"
             )
         current = self._require_config(self.get_system_datetime(), "date/time")
         ws_data: dict[str, Any] = {
@@ -2940,6 +2968,7 @@ class ESP500Device(NETIODevice):
         return [dict(item) for item in items]
 
     def _get_firmware_list(self) -> list[dict[str, Any]]:
+        """Returns the items of fwupdate/list, an empty list when the reply has none."""
         ws_type = "SUBSCRIBE"
         ws_topic = "fwupdate/list"
 
@@ -3109,11 +3138,10 @@ class ESP500Device(NETIODevice):
         locked system/lock. uptime is the device's uptime from just before.
 
         The device keeps system/lock locked while it downloads, and restarts when the download ends, also after a
-        failed one. The firmware is written to try again after the restart, ONLINE_UPDATE_ATTEMPTS attempts in all, but
-        with NETIO Cloud disabled 5.4.0 didn't, so a failed attempt counts as the last one unless the device starts
-        another within ONLINE_UPDATE_RETRY_WAIT seconds. A restart shows as a later boot time worked out from the
-        uptime. A busy device reports its uptime a few seconds late, so the boot time has to move by more than two
-        intervals.
+        failed one. It may try again after the restart, ONLINE_UPDATE_ATTEMPTS attempts at most, but 5.4.0 with NETIO
+        Cloud disabled doesn't, so a failed attempt counts as the last one unless the device starts another within
+        ONLINE_UPDATE_RETRY_WAIT seconds. A restart shows as a later boot time worked out from the uptime. A busy device
+        reports its uptime a few seconds late, so the boot time has to move by more than two intervals.
         """
         booted_at = perf_counter() - uptime
         restarts = 0
@@ -3175,7 +3203,6 @@ class ESP500Device(NETIODevice):
     def get_system_lock(self) -> dict[str, Any]:
         ws_type = "SUBSCRIBE"
         ws_topic = "system/lock"
-        # TODO: Use for cloud communication verification timing
 
         self.logger.debug(f"Fetching system lock state on device {self.host}")
         response = ws_api.send_request(self, ws_type, ws_topic)

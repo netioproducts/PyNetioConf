@@ -1,5 +1,5 @@
 """
-Implementation specifics for ESP devices with the firmware 4.0.x.
+ESP400Device, the device class for firmware 4.x.
 """
 
 from .. import NetioManager
@@ -8,7 +8,7 @@ from .esp_300_device import ESP300Device
 
 class ESP400Device(ESP300Device):
     """
-    A class to control ESP devices with the firmware 4.0.x.
+    Controls a device with firmware 4.x.
     """
 
     def __init__(

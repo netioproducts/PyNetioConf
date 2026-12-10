@@ -1,5 +1,5 @@
 """
-Implementation specifics for ESP devices with the firmware 5.2.x.
+ESP520Device, the device class for firmware 5.2.x.
 """
 
 import atexit
@@ -40,7 +40,12 @@ from .ws_transport import Connection
 
 class ESP520Device(ESP500Device):
     """
-    A class to control ESP devices with the firmware 5.2.x.
+    Controls a device with firmware 5.2.x, and is the base of the classes for newer 5.x firmware.
+
+    From 5.2.x on, files are uploaded over the WebSocket; `system.import_config()` and `firmware.update()` also work
+    over HTTPS, and `system.reset()` and `system.locate()` are supported. `system.export_config()` reads the
+    configuration group by group and returns it as `{<group>: {<group>: ...}}`, the form 5.2.x and newer import.
+    `ping()` sends a ping, and the keep-alive pings the device every 120 s.
     """
 
     _config_servers_path: tuple[str, ...] = ("network", "network", "servers")
@@ -72,27 +77,25 @@ class ESP520Device(ESP500Device):
         **kwargs: Any,
     ):
         """
-        Creates the device object for a NETIO device running firmware 5.2.x and 5.3.x. This is normally not called
-        directly: NetioManager.init_device detects the firmware version, opens and authenticates the WebSocket
-        connection, and passes that connection state in through kwargs.
+        Creates the device object for a device with firmware 5.2.x or 5.3.x.
 
-        The 5.x.x versions of Netio firmware have been severely redesigned, which includes the entirety of the API
-        used to communicate with the device. Therefore this init is completely separate from the base classes and
-        does not call super().__init__. If the base NETIODevice class gets updated, this has to be updated
-        accordingly.
+        NetioManager.init_device() normally creates it: it detects the firmware version, opens and authenticates the
+        WebSocket connection, and passes that connection state in through kwargs. The init doesn't call
+        ESP500Device's, and ESP500Device and ESP540Device have copies of it: a change goes into all three.
 
         Parameters
         ----------
         host : str
-            IP address or hostname of the device, without any URL parts such as 'http://'.
+            IP address or host name of the device, without any URL parts such as 'http://'.
         username : str
-            Username to log in with. Note that many actions require administrator privileges.
+            Username to log in with. Many methods need privileges beyond can_login.
         password : str
             Password for the user.
         sn_number : str
-            Serial number of the device. NetioManager passes an empty string; the 5.x classes don't use it.
+            Serial number of the device. When it is empty, as NetioManager passes it, the init reads it from the
+            device: NetioManager tells devices apart by it.
         hostname : str
-            Network hostname of the device. NetioManager passes an empty string; the 5.x classes don't use it.
+            Network host name of the device. NetioManager passes an empty string; the 5.x classes don't use it.
         keep_alive : bool
             If True, a background thread pings the device every 120 seconds to keep the WebSocket session open.
         netio_manager : NetioManager | None
@@ -119,8 +122,10 @@ class ESP520Device(ESP500Device):
                 The device's full reply to the initial HELO request, which carries the public key used for password
                 hashing. If not given, a new HELO request is sent. Default None.
             device_version : tuple[int, int, int]
-                Firmware version of the device as (major, minor, patch). Also selects the API dialect: on 5.2.x and
+                Firmware version of the device as (major, minor, patch). Also selects the API dialect: on 5.4.x and
                 newer, requests use GET instead of SUBSCRIBE. Default (5, 2, 0).
+            port : int | None
+                The port of the device's web server, None for the scheme's own, 80 or 443. Default None.
             ssl_options : dict[str, Any]
                 The TLS settings whenever the connection is (re)opened over wss://: "context", an ssl.SSLContext,
                 or without it the keys ws_transport.ssl_context_of() takes.
@@ -146,6 +151,7 @@ class ESP520Device(ESP500Device):
 
             disable_warnings(category=InsecureRequestWarning)
 
+        # The last replies the connection read, the PONGs apart from the rest
         self._request_queue = deque(maxlen=DEFAULT_REQUEST_QUEUE_LEN)
         self._pong_queue = deque(maxlen=DEFAULT_KEEP_ALIVE_QUEUE_LEN)
         self._ws_lock = threading.RLock()
@@ -160,7 +166,6 @@ class ESP520Device(ESP500Device):
         self._firmware_list: list[dict[str, Any]] | None = None
         self._firmware_list_time = 0.0
 
-        # Init from base ESP Device
         self.ws: Connection | None = kwargs.get("ws_connection", None)
         ws_api.connection_opened(self)
         self.logger = logging.getLogger(__name__)
@@ -169,8 +174,6 @@ class ESP520Device(ESP500Device):
             self.session_id = "TODO AUTH"
         else:
             self.session_id = self.login(username, password)
-        # self.supported_features = self.get_features()
-        # self.output_count: int = self.supported_features["outputCount"]
         try:
             self.user_permissions = self.get_user_privileges(username)
         except (CommunicationError, DeviceError, ElementNotFound):
@@ -184,11 +187,9 @@ class ESP520Device(ESP500Device):
             self._ka_thread.start()
         atexit.register(self._cleanup)
 
-        # New Init
         # Logger of the module the class is defined in, so it stays under the package hierarchy for subclasses too
         self.logger = logging.getLogger(type(self).__module__)
         self.netio_manager = netio_manager
-        # self.fw_version = self.get_version()
 
         _system_info = self.get_system_info()
         # NetioManager creates the object before the serial number is known, and tells devices apart by it
@@ -273,11 +274,6 @@ class ESP520Device(ESP500Device):
                 f"Unsupported file type {type(file).__name__}, expected a path or a file opened in binary mode."
             )
 
-        # TODO: Implement permission checks
-        # if "can_alter_settings" not in self.user_permissions:
-        #     raise PermissionError(
-        #         "You don't have permission to alter settings on this device."
-        #     )
         if self._ka_thread:
             self._ka_thread.cancel()
             self._ka_thread.join()
@@ -319,7 +315,7 @@ class ESP520Device(ESP500Device):
         start_time = time()
         ws_api.send_request(self, ws_type)
         end_time = time()
-        self.logger.debug(f"Pinging device {self.host} successful. Response time: {end_time - start_time}")
+        self.logger.debug(f"Pinged device {self.host}, response time {(end_time - start_time) * 1000:.0f} ms")
         return True
 
     @override
@@ -337,8 +333,7 @@ class ESP520Device(ESP500Device):
         if save_file is not None:
             file_path = Path(save_file)
             if file_path.exists():
-                self.logger.warning("Export config file exists, overriding.")
-                # TODO: Make override a method parameter
+                self.logger.warning(f"Overwriting the existing file {save_file} with the exported configuration")
 
             with open(save_file, "w+", encoding="utf-8") as file:
                 conf_string = json.dumps(config_export, ensure_ascii=False, indent=4)
@@ -367,7 +362,7 @@ class ESP520Device(ESP500Device):
         if self._ka_thread:
             self._ka_thread.cancel()
             self._ka_thread.join()
-        self.logger.debug(f"Triggering system reset (reboot) on device {self.host}")
+        self.logger.debug(f"Restarting device {self.host} through system/reset")
         # Before the request: a device that drops the connection without replying is back when the request returns
         requested = perf_counter()
         _ = ws_api.send_request(self, ws_type, ws_topic, ws_data)
@@ -378,6 +373,7 @@ class ESP520Device(ESP500Device):
 
     @override
     def _keep_alive(self) -> None:
+        """Schedules the next keep-alive in 120 s and pings the device, unless a request holds the connection."""
         self.logger.debug(f"Sending keep-alive to device {self.host}")
         self._ka_thread = threading.Timer(120, self._keep_alive)
         self._ka_thread.daemon = True

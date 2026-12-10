@@ -1,9 +1,15 @@
+"""
+Creates the device object for a device: logs in over the WebSocket API, reads the firmware version from the handshake
+and picks the device class for it.
+"""
+
 import logging
 import re
 import ssl
-from time import perf_counter, sleep
+from time import sleep
 from typing import TYPE_CHECKING, Any, Optional
 
+from ..constants import WS_DEFAULT_TIMEOUT
 from ..exceptions import AuthError, CommunicationError, InvalidParameterValueError
 from ..netio_device import NETIODevice
 from . import ws_api
@@ -16,7 +22,31 @@ logger = logging.getLogger(__name__)
 
 
 def _setup_ssl(**kwargs: Any) -> tuple[ssl.SSLContext, dict[str, Any]]:
-    _ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # Force TLS 1.2
+    """
+    Builds the TLS settings of a wss:// connection from the ssl_* keyword arguments: ssl_ciphers, ssl_ca_cert_path,
+    ssl_ecdh_curve, ssl_ca_certs, ssl_certfile, ssl_keyfile, ssl_password, ssl_check_hostname, ssl_cert_reqs and
+    ssl_context. By default neither the certificate nor the host name is checked.
+
+    Returns
+    -------
+    tuple[ssl.SSLContext, dict[str, Any]]
+        The context built from the arguments, and the ssl_options a device object keeps, whose "context" is
+        ssl_context when given, else the built context.
+
+    Raises
+    ------
+    TypeError
+        ssl_ecdh_curve isn't a str.
+    ValueError
+        ssl_check_hostname is True while ssl_cert_reqs is ssl.CERT_NONE or not given, or ssl_ecdh_curve names an
+        unknown curve.
+    ssl.SSLError
+        No cipher of ssl_ciphers can be used, or a certificate or key file isn't valid.
+    OSError
+        The file of ssl_ca_certs, ssl_certfile or ssl_keyfile can't be read.
+    """
+    # Allows TLS 1.2 and 1.3; the devices speak 1.2
+    _ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
 
     DEFAULT_CIPHER_SUITES = [
         # RSA
@@ -123,28 +153,47 @@ def _setup_ssl(**kwargs: Any) -> tuple[ssl.SSLContext, dict[str, Any]]:
 def _try_connect_websocket(
     host: str, use_https: bool, try_count: int, port: int | None = None, **kwargs: dict[str, Any]
 ) -> Connection:
+    """
+    Opens a WebSocket connection to the device, over HTTPS with the TLS settings _setup_ssl() builds from kwargs, in up
+    to try_count attempts with a second's pause after a failed one. Sets its timeout to WS_DEFAULT_TIMEOUT seconds.
+
+    Parameters
+    ----------
+    host : str
+        The device's IP address or host name, without a scheme, a path or a port.
+    use_https : bool
+        Connect over wss:// instead of ws://.
+    try_count : int
+        The number of connection attempts.
+    port : int | None
+        The port of the device's web server, None for the scheme's own one.
+    **kwargs : dict[str, Any]
+        The ssl_* options of _setup_ssl(), used with use_https; what _setup_ssl() raises goes through.
+
+    Returns
+    -------
+    Connection
+        The open connection.
+
+    Raises
+    ------
+    CommunicationError
+        No attempt opened a connection.
+    """
     ssl_options: dict[str, Any] | None = None
     _ssl_context: ssl.SSLContext | None = None
     if use_https:
         _ssl_context, ssl_options = _setup_ssl(**kwargs)
 
-    logger.debug(f"Attempting websocket connection to {host}")
+    logger.debug(f"Attempting WebSocket connection to {host}")
     ws: Connection | None = None
     last_error: Exception | None = None
     for attempt in range(try_count):
-        logger.debug(f"{host} websocket connection attempt {attempt + 1}/{try_count}")
+        logger.debug(f"{host} WebSocket connection attempt {attempt + 1}/{try_count}")
         try:
-            connection_dt_start = perf_counter()
             ws = connect_device(host, use_https, ssl_options, port)
-
-            if isinstance(ws, Connection):
-                logger.debug(f"Succesfully connected to {host}")
-                break
-            else:
-                elapsed_time = perf_counter() - connection_dt_start
-                if elapsed_time < 10:
-                    logger.debug("Couldn't establish ws connection in time, waiting to reconnect.")
-                    sleep(10 - elapsed_time)
+            logger.debug(f"Successfully connected to {host}")
+            break
         except Exception as e:
             last_error = e
             logger.debug(f"Connection to {host} failed on {attempt + 1}/{try_count}: {e!r}")
@@ -155,9 +204,8 @@ def _try_connect_websocket(
         raise CommunicationError(
             f"Couldn't open a WebSocket connection to {host} in {try_count} attempts: {last_error!r}"
         ) from last_error
-    if isinstance(ws, Connection):
-        logger.debug(f"Setting default timeout for {host}.")
-        ws.settimeout(60)
+    logger.debug(f"Setting default timeout for {host}.")
+    ws.settimeout(WS_DEFAULT_TIMEOUT)
     return ws
 
 
@@ -171,19 +219,60 @@ def initialize_esp(
     port: int | None = None,
     **kwargs: Any,
 ) -> NETIODevice:
+    """
+    Connects and logs in to a device, reads its firmware version from the WebSocket handshake and returns a device
+    object of the class for that version. NetioManager calls it.
+
+    Parameters
+    ----------
+    host : str
+        The device's IP address or host name, without a scheme, a path or a port.
+    username : str
+        The user to log in as.
+    password : str
+        The user's password.
+    keep_alive : bool
+        Passed to the device object: whether it keeps its session alive.
+    netio_manager : Optional["NetioManager"]
+        The manager the device object belongs to. Required.
+    use_https : bool
+        Connect over wss:// instead of ws://.
+    port : int | None
+        The port of the device's web server, None for the scheme's own one.
+    **kwargs : Any
+        The ssl_* options of _setup_ssl(), and ws_expected: True for a device known to answer over WebSocket, as after
+        a firmware update, gives 15 connection attempts instead of 3.
+
+    Returns
+    -------
+    NETIODevice
+        ESP540Device for firmware 5.4 or a later 5.x, ESP530Device for 5.3, ESP520Device for 5.2, ESP500Device for 5.1
+        and ESP5BetaDevice for 5.0. ESP400Device, the class for firmware 4.x over the HTTP JSON API, when the WebSocket
+        connection or login fails for any reason but refused credentials.
+
+    Raises
+    ------
+    InvalidParameterValueError
+        netio_manager is None, or the firmware's major version isn't supported.
+    AuthError
+        The device refused the credentials.
+    CommunicationError
+        The device can't be reached, or stopped answering while its device object initialized.
+    """
     if netio_manager is None:
         raise InvalidParameterValueError
 
     ws: Connection | None = None
-    version = 4  # TODO: Do version parsing here, not in NetioManager as this is ESP thing, not general NETIO thing
+    version = 4  # Kept when the WebSocket connection or the login fails: the device is taken for firmware 4.x
     minor = 0
     patch = 0
     # Set before the try for the type checker, the 5.x branches below are only reached once the try has set both
     hello_response: dict[str, Any] = {}
     ssl_options: dict[str, Any] = {}
     try:
+        # A device known to answer over WebSocket (ws_expected, after a firmware update) gets more attempts
         try_count = 3 if not kwargs.get("ws_expected", False) else 15
-        # Built over HTTP as well, so the device object has them when set_server_settings switches it to HTTPS
+        # Built over HTTP as well, so the device object has them when network.set_server_settings() switches it to HTTPS
         ssl_options = _setup_ssl(**kwargs)[1]
 
         ws = _try_connect_websocket(host, use_https, try_count, port, **kwargs)
@@ -210,15 +299,15 @@ def initialize_esp(
         except KeyError:
             logger.debug("Version not found in HELO message, fetching from system/info instead")
             system_info = ws_api.device_init_request(ws, ws_req_id, "SUBSCRIBE", host, "system/info")
-            ws_req_id += 2
+            ws_req_id += 2  # The SUBSCRIBE and its UNSUBSCRIBE
             version_str = system_info["data"]["fwVersion"]
             version_pattern = r"(\d+)\.(\d+)\.(\d+)"
             match = re.search(version_pattern, version_str)
             if match:
                 version, minor, patch = match.groups()
             else:
-                logger.warn(
-                    f"Websocket on {host} is connected but version couldn't be verified, defaulting to 5beta firmware"
+                logger.warning(
+                    f"WebSocket on {host} is connected but version couldn't be verified, defaulting to 5beta firmware"
                 )
                 version, minor, patch = 5, 0, 0
     except AuthError:

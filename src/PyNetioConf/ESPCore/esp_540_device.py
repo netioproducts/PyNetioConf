@@ -1,5 +1,5 @@
 """
-Implementation specifics for ESP devices with the firmware 5.4.x.
+ESP540Device, the device class for firmware 5.4.x and newer 5.x.
 """
 
 import atexit
@@ -55,7 +55,11 @@ from .ws_transport import Connection
 
 class ESP540Device(ESP530Device):
     """
-    A class to control ESP devices with the firmware 5.4.x and newer.
+    Controls a device with firmware 5.4.x or a newer 5.x.
+
+    Since 5.4.0 the device has output groups and, on a device made with NBUS, NBUS, both experimental in PyNetioConf,
+    and `outputs.get_states()` reads outputs/state. An NBUS master lists its clients' outputs and inputs after its own,
+    and the output and input methods take their ids too.
     """
 
     # NBUS and the output groups came with 5.4.0
@@ -75,27 +79,25 @@ class ESP540Device(ESP530Device):
         **kwargs: Any,
     ):
         """
-        Creates the device object for a NETIO device running firmware 5.4.x and newer. This is normally not called
-        directly: NetioManager.init_device detects the firmware version, opens and authenticates the WebSocket
-        connection, and passes that connection state in through kwargs.
+        Creates the device object for a device with firmware 5.4.x or a newer 5.x.
 
-        The 5.x.x versions of Netio firmware have been severely redesigned, which includes the entirety of the API
-        used to communicate with the device. Therefore this init is completely separate from the base classes and
-        does not call super().__init__. If the base NETIODevice class gets updated, this has to be updated
-        accordingly.
+        NetioManager.init_device() normally creates it: it detects the firmware version, opens and authenticates the
+        WebSocket connection, and passes that connection state in through kwargs. The init doesn't call
+        ESP500Device's, and ESP500Device and ESP520Device have copies of it: a change goes into all three.
 
         Parameters
         ----------
         host : str
-            IP address or hostname of the device, without any URL parts such as 'http://'.
+            IP address or host name of the device, without any URL parts such as 'http://'.
         username : str
-            Username to log in with. Note that many actions require administrator privileges.
+            Username to log in with. Many methods need privileges beyond can_login.
         password : str
             Password for the user.
         sn_number : str
-            Serial number of the device. NetioManager passes an empty string; the 5.x classes don't use it.
+            Serial number of the device. When it is empty, as NetioManager passes it, the init reads it from the
+            device: NetioManager tells devices apart by it.
         hostname : str
-            Network hostname of the device. NetioManager passes an empty string; the 5.x classes don't use it.
+            Network host name of the device. NetioManager passes an empty string; the 5.x classes don't use it.
         keep_alive : bool
             If True, a background thread pings the device every 120 seconds to keep the WebSocket session open.
         netio_manager : NetioManager | None
@@ -124,6 +126,8 @@ class ESP540Device(ESP530Device):
             device_version : tuple[int, int, int]
                 Firmware version of the device as (major, minor, patch). Also selects the API dialect: on 5.4.x and
                 newer, requests use GET instead of SUBSCRIBE. Default (5, 4, 0).
+            port : int | None
+                The port of the device's web server, None for the scheme's own, 80 or 443. Default None.
             ssl_options : dict[str, Any]
                 The TLS settings whenever the connection is (re)opened over wss://: "context", an ssl.SSLContext,
                 or without it the keys ws_transport.ssl_context_of() takes.
@@ -149,12 +153,7 @@ class ESP540Device(ESP530Device):
 
             disable_warnings(category=InsecureRequestWarning)
 
-        # Before we start dealing with websocket communication past initiation we create a deque for the responses.
-        # This is mainly to mitigate potential desynchronization between the device requests and the library posting
-        # them.
-        # This is mostly due to SUBSCRIBE topics sending events which we don't react to given the request-response
-        # architecture
-        # of PyNetioConf. PING PONG topics also cause potential desynchronization
+        # The last replies the connection read, the PONGs apart from the rest
         self._request_queue = deque(maxlen=DEFAULT_REQUEST_QUEUE_LEN)
         self._pong_queue = deque(maxlen=DEFAULT_KEEP_ALIVE_QUEUE_LEN)
         self._ws_lock = threading.RLock()
@@ -173,7 +172,6 @@ class ESP540Device(ESP530Device):
         self._listed_outputs: frozenset[int] | None = None
         self._listed_inputs: frozenset[int] | None = None
 
-        # Init from base ESP Device
         self.ws: Connection | None = kwargs.get("ws_connection", None)
         ws_api.connection_opened(self)
         self.logger = logging.getLogger(__name__)
@@ -182,8 +180,6 @@ class ESP540Device(ESP530Device):
             self.session_id = "TODO AUTH"
         else:
             self.session_id = self.login(username, password)
-        # self.supported_features = self.get_features()
-        # self.output_count: int = self.supported_features["outputCount"]
         try:
             self.user_permissions = self.get_user_privileges(username)
         except (CommunicationError, DeviceError, ElementNotFound):
@@ -197,11 +193,9 @@ class ESP540Device(ESP530Device):
             self._ka_thread.start()
         atexit.register(self._cleanup)
 
-        # New Init
         # Logger of the module the class is defined in, so it stays under the package hierarchy for subclasses too
         self.logger = logging.getLogger(type(self).__module__)
         self.netio_manager = netio_manager
-        # self.fw_version = self.get_version()
 
         _system_info = self.get_system_info()
         # NetioManager creates the object before the serial number is known, and tells devices apart by it
@@ -251,12 +245,13 @@ class ESP540Device(ESP530Device):
         return response
 
     def _forget_listed(self) -> None:
-        """After a change of the NBUS line, which gives the clients' outputs and inputs other ids."""
+        """Forgets the listed output and input ids after a change of the NBUS line, which renumbers the clients'."""
         self._listed_outputs = None
         self._listed_inputs = None
 
     @override
     def _check_socket_index(self, socket_index: int) -> None:
+        """Raises InvalidSocketIndex unless socket_index is one of the device's outputs, an NBUS client's included."""
         # output_count is the device's own outputs; an NBUS master lists its clients' outputs after them
         if socket_index > self.output_count:
             # The list is read once, and again for an id that isn't in it, not before every request. An output that
@@ -294,6 +289,7 @@ class ESP540Device(ESP530Device):
 
     @override
     def _check_input_index(self, input_id: int) -> None:
+        """Raises InvalidSocketIndex unless input_id is one of the device's inputs, an NBUS client's included."""
         # input_count is the device's own inputs; an NBUS master lists its clients' inputs after them
         if input_id > self.input_count:
             # Read once and again for an id that isn't in it, like the outputs
@@ -319,7 +315,8 @@ class ESP540Device(ESP530Device):
         schedule_id: int | None = None,
         group_id: int | None = None,
     ) -> None:
-        # 5.4.0 has groupId in the output config. A SET without it keeps the group, but the table lists it as required
+        """Sends the output's config with its group id, the fields not given as the device has them."""
+        # 5.4.0 has groupId in the output config. A SET without it keeps the group; it goes back as read all the same
         ws_type = "SET"
         ws_topic = f"outputs/id/{output_id}/config"
 
@@ -337,7 +334,10 @@ class ESP540Device(ESP530Device):
         _ = ws_api.send_request(self, ws_type, ws_topic, ws_data)
 
     def _check_group_index(self, group_id: int, minimum: int = 1) -> None:
-        """The device stores any groupId, so the range is checked here."""
+        """
+        Raises InvalidParameterValueError unless group_id is a whole number from minimum to OUTPUT_GROUP_COUNT: the
+        device stores any groupId.
+        """
         if isinstance(group_id, bool) or not isinstance(group_id, int) or not minimum <= group_id <= OUTPUT_GROUP_COUNT:
             raise InvalidParameterValueError(
                 f"The group id has to be a whole number from {minimum} to {OUTPUT_GROUP_COUNT}, not {group_id!r}"
@@ -404,7 +404,7 @@ class ESP540Device(ESP530Device):
         schedule_id: int | None = None,
         is_schedule_active: bool | None = None,
     ) -> None:
-        """Sends every field the topic table requires, the ones not given as the device has them."""
+        """Sends the group's config, the fields not given as the device has them."""
         ws_type = "SET"
         ws_topic = f"groups/id/{group_id}/config"
 
@@ -514,7 +514,7 @@ class ESP540Device(ESP530Device):
 
         self.logger.debug(f"Setting the NBUS settings on device {self.host}")
         current = self.get_nbus_settings()
-        # enabled restarts the NBUS task, which applies the role; maxOutputCount is required and goes back as read
+        # A SET with enabled restarts the device's NBUS, which applies the role. maxOutputCount goes back as read
         ws_data = {
             "enabled": _value_or_current(enabled, current, "enabled"),
             "nbusRole": _value_or_current(nbus_role, current, "nbusRole"),
@@ -577,7 +577,11 @@ class ESP540Device(ESP530Device):
         return data["items"] if data else []
 
     def _nbus_device_sn(self, device_sn: str, listed: list[str]) -> str:
-        """The device's MAC as the master lists it, 12 lower-case hex digits; the firmware answers OK to others."""
+        """
+        Returns the device's MAC as the master lists it, 12 lower-case hex digits. Raises InvalidParameterValueError
+        for a device_sn that isn't a string and ElementNotFound for one not in listed: the firmware answers OK to an
+        unlisted one.
+        """
         if not isinstance(device_sn, str):
             raise InvalidParameterValueError(f"The NBUS device has to be given by its deviceSN, not {device_sn!r}")
         normalized = device_sn.replace(":", "").replace("-", "").lower()
@@ -586,6 +590,7 @@ class ESP540Device(ESP530Device):
         return normalized
 
     def _listed_nbus_devices(self) -> list[str]:
+        """Returns the deviceSNs of the NBUS devices the master lists."""
         return [str(device["deviceSN"]) for device in self.get_nbus_devices()]
 
     @override

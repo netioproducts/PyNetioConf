@@ -1,5 +1,5 @@
 """
-This module contains functions for sending requests to the device's API on EPS based devices.
+HTTP requests to a device: the JSON API of firmware 2.x to 4.x, file uploads and downloads, and the device's URL.
 """
 
 import io
@@ -22,12 +22,19 @@ class NoUploadReply(CommunicationError):
 
 
 def json_body(payload: dict[str, Any]) -> bytes:
-    """A JSON request body in UTF-8. requests' json= writes \\u escapes, which the firmware's parser can't take."""
+    """Returns a JSON request body in UTF-8. requests' json= writes \\u escapes, which the device doesn't take."""
     return json.dumps(payload, ensure_ascii=False).encode("utf-8")
 
 
 def port_in_host(host: str) -> int | None:
-    """Returns the port written into host, such as 8080 in 192.168.1.10:8080 or [fe80::1]:8080, None without one."""
+    """
+    Returns the port written into host, such as 8080 in 192.168.1.10:8080 or [fe80::1]:8080, None without one.
+
+    Raises
+    ------
+    ValueError
+        The text after the colon isn't an integer.
+    """
     after_address = host.rsplit("]", 1)[-1]
     if after_address.count(":") != 1:
         return None
@@ -49,13 +56,28 @@ def base_url(fw_object: NETIODevice) -> str:
 
 
 def check_connectivity(fw_object: NETIODevice, timeout: int = 60) -> float:
+    """
+    Requests the device's web page and returns how long its headers took.
+
+    Parameters
+    ----------
+    fw_object : NETIODevice
+        The device to check.
+    timeout : int
+        How long to wait for the device's response, in seconds.
+
+    Returns
+    -------
+    float
+        The response time in seconds, -1 when the device can't be reached.
+    """
     try:
         logger.debug(f"Checking connection health of {fw_object.host}.")
         # Headers only: 5.x pads its gzipped page, which urllib3 can't decode
         response = requests.get(base_url(fw_object), timeout=timeout, verify=False, stream=True)
         response.close()
     except requests.RequestException:
-        logger.warn(f"Couldn't connect to device {fw_object.host}.")
+        logger.warning(f"Couldn't connect to device {fw_object.host}.")
         return -1
 
     logger.debug(f"Response time of device {fw_object.host} is {response.elapsed.total_seconds() * 1000.0}ms.")
@@ -71,34 +93,42 @@ def send_request(
     close: bool = False,
 ) -> requests.Response:
     """
-    Send an HTTP request to the device's API and return a `requests.Response` object.
+    Sends a POST request with a JSON body to the device and returns the response. When the device answers with the
+    error code 1000, an expired session, it logs in again and sends the request once more.
 
     Parameters
     ----------
-    fw_object: NETIODevice
-        The NETIODevice compatible object of the device.
-    command: str
-        API command to send to the device.
-    endpoint: str
-        The endpoint to send the request to, defaults to 'api'. This means the final request will be sent to
-        http://<device_ip>/<api>
-    data: dict
-        Dictionary containing data for the request, used to specify actions for the API command.
-    timeout: int
-        Timeout duration, if the device doesn't respond in this time, abandon the request.
-    close: bool
-        Close the session after the request is sent.
+    fw_object : NETIODevice
+        The device to send to.
+    command : str
+        The JSON API command, such as getVersion. Sent with the session ID to the api endpoint, ignored for any other.
+    data : dict[str, Any] | None
+        The command's data, sent under "data". None sends none.
+    timeout : int
+        How long to wait for the device's response, in seconds.
+    endpoint : str
+        The URL path after the device's base URL, its scheme, host and port.
+    close : bool
+        Close the HTTP session after the request.
 
     Returns
     -------
-        A response from the api request in the `requests.Response` format.
+    requests.Response
+        The device's response.
+
+    Raises
+    ------
+    CommunicationError
+        The device can't be reached, or answered with an error other than an expired session.
+    requests.exceptions.RequestException
+        The response didn't come within timeout seconds, or isn't JSON.
     """
     netio_host = f"{base_url(fw_object)}/{endpoint}"
     if endpoint == "api":
         json_payload = {
             "sessionId": fw_object.session_id,
             "action": command,
-        }  # better session id?
+        }
     else:
         json_payload: dict[str, Any] = {}
 
@@ -148,29 +178,36 @@ def send_file(
     fw_object: NETIODevice, url_path: str, file: str | bytes | io.IOBase, timeout: int = 600
 ) -> requests.Response:
     """
-    Upload a file to the device on the specified URL path, returns the response of the request.
+    Uploads a file to the device by a POST to url_path, with the session ID as a cookie, and returns the response. When
+    the reply's JSON has no status or the status "failed", and the device answers check_connectivity(), it logs in
+    again and uploads once more.
 
     Parameters
     ----------
-    fw_object: NETIODevice
-        The NETIODevice compatible object of the device.
-    url_path: str
-        The location on the device where the file will be uploaded
-    file
-        The file to be uploaded. Based on the size of the file you might change the timeout.
-    timeout: int
-        The maximum time for the request
+    fw_object : NETIODevice
+        The device to upload to.
+    url_path : str
+        The upload's path on the device, such as /upload/firmware or the uploadPath the device gave for the upload.
+    file : str | bytes | io.IOBase
+        The file's content, or an open file; not a path.
+    timeout : int
+        How long to wait for the device's response, in seconds. Not used for /upload/config, which waits without
+        limit.
 
     Returns
     -------
-        A response from the api request in the `requests.Response` format.
+    requests.Response
+        The device's response.
 
     Raises
     ------
     NoUploadReply
-        The connection ended without a reply.
+        The device can't be reached, or the connection ended without a reply.
     CommunicationError
-        The device answered with an HTTP error.
+        The device answered with an HTTP error, url_path is an upload/ssl/ path of an unknown kind of file, or the
+        device can't be reached for the second upload.
+    requests.exceptions.ReadTimeout
+        The response didn't come within timeout seconds.
     """
     netio_host = f"{base_url(fw_object)}{url_path}"
 
@@ -194,7 +231,7 @@ def send_file(
             response = session.post(url=netio_host, files={"file": file}, timeout=timeout, verify=False)
         elif "upload/ssl/" in url_path:
             filetype = _ssl_upload_type(url_path, fw_object.host)
-            logger.debug(f"Uploading SSL certificate to {netio_host}")
+            logger.debug(f"Uploading a key or certificate to {netio_host}")
             response = session.post(
                 url=netio_host,
                 files={"file": ("file", file, filetype)},
@@ -253,7 +290,7 @@ def send_file(
                 response = session.post(url=netio_host, files={"file": file}, timeout=timeout, verify=False)
             elif "upload/ssl/" in url_path:
                 filetype = _ssl_upload_type(url_path, fw_object.host)
-                logger.debug(f"Uploading SSL certificate to {netio_host}")
+                logger.debug(f"Uploading a key or certificate to {netio_host}")
                 response = session.post(
                     url=netio_host,
                     files={"file": ("file", file, filetype)},
@@ -280,20 +317,28 @@ def get_file(
     timeout: int = 600,
 ) -> requests.Response:
     """
-    Download a file from the device on the specified URL path, returns the response of the request.
+    Downloads a file from the device by a GET of url_path, with the session ID as a cookie, and returns the response.
 
     Parameters
     ----------
-    fw_object: NETIODevice
-        The NETIODevice compatible object of the device.
-    url_path: str
-        The location on the device where the file will be downloaded from
-    timeout: int
-        The maximum time for the request
+    fw_object : NETIODevice
+        The device to download from.
+    url_path : str
+        The file's path on the device, such as /files/config.json.
+    timeout : int
+        How long to wait for the device's response, in seconds.
 
     Returns
     -------
-        A response from the api request in the `requests.Response` format.
+    requests.Response
+        The device's response.
+
+    Raises
+    ------
+    CommunicationError
+        The device can't be reached.
+    requests.exceptions.ReadTimeout
+        The response didn't come within timeout seconds.
     """
     netio_host = f"{base_url(fw_object)}{url_path}"
 

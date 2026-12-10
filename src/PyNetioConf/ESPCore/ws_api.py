@@ -1,3 +1,8 @@
+"""
+The WebSocket API of firmware 5.x: the login, requests and their replies, file uploads in chunks, and the events of
+subscribed topics.
+"""
+
 import base64
 import hashlib
 import json
@@ -88,7 +93,10 @@ def connection_opened(device: NETIODevice) -> None:
 
 
 def _events(device: NETIODevice, topic: str | None = None, since: float | None = None) -> list[Event]:
-    """The events in the device's queue, the oldest first: all, those of a topic, or those since a time.monotonic()."""
+    """
+    Returns the events in the device's queue, the oldest first: those of topic received at or after since (a
+    time.monotonic() value); None for either doesn't filter by it.
+    """
     with device._event_condition:
         return [
             event
@@ -117,6 +125,8 @@ def _wait_for_event(
 
     Parameters
     ----------
+    device : NETIODevice
+        The device whose event queue is read.
     topic : str
         The topic the event has to be of.
     timeout : float
@@ -126,6 +136,11 @@ def _wait_for_event(
     since : float | None
         The time.monotonic() from which an event counts, for one that may come before this call, such as a mark taken
         before the request that causes it. None for the time of the call.
+
+    Returns
+    -------
+    Event | None
+        The first event that counts, None when none came within timeout.
     """
     start = monotonic() if since is None else since
     deadline = monotonic() + timeout
@@ -145,6 +160,22 @@ def _receive(ws: Connection, req_id: int, host: str, device: NETIODevice | None 
     Reads the connection until the reply to request req_id comes, and returns it. Another request's reply, such as a
     late one or an UNSUBSCRIBE's, is passed over and kept in the device's queues. An EVENT the connection's reader
     didn't take, which is one that came before connection_opened(), goes to the device's event queue here.
+
+    Parameters
+    ----------
+    ws : Connection
+        The connection to read.
+    req_id : int
+        The reqId of the request whose reply is awaited.
+    host : str
+        The device's host, for the log.
+    device : NETIODevice | None
+        The device whose queues keep the other messages; None drops them.
+
+    Returns
+    -------
+    dict[str, Any]
+        The reply, parsed from JSON.
 
     Raises
     ------
@@ -171,6 +202,8 @@ def _receive(ws: Connection, req_id: int, host: str, device: NETIODevice | None 
 
 
 class _FileChunk(NamedTuple):
+    """A chunk of a file to upload: its content in base64, its length in bytes, its index, and its byte range."""
+
     base64: str
     original_len: int
     index: int
@@ -179,7 +212,10 @@ class _FileChunk(NamedTuple):
 
 
 def _delay_factor(device: NETIODevice) -> float:
-    """The factor on the pauses after a request and between upload chunks, for the device's link."""
+    """
+    Returns the factor on the pauses after a request and between upload chunks: 1.0, multiplied for Wi-Fi, for each
+    step of LATENCY_DELAY_STEPS the smoothed latency is over, and for HTTPS. Logs it when it changes.
+    """
     factor = 1.0
     reasons: list[str] = []
     if device._on_wifi:
@@ -211,24 +247,43 @@ def send_request(
     resend: bool = True,
 ) -> dict[str, Any]:
     """
-    Send a request to the device's websocket API and return the response.
+    Sends a request to the device's WebSocket API and returns the reply.
+
+    Logs in first when the device object has no connection. A SUBSCRIBE reads the topic: firmware 5.4.0 and newer get
+    a GET, older firmware the SUBSCRIBE and an UNSUBSCRIBE right after it, unless _raw_request() holds the topic. Every
+    request is followed by a pause of WS_EXECUTION_DELAY seconds, longer on Wi-Fi, over HTTPS and at high latency. When
+    the connection drops, it logs in again and sends the request again, for up to WS_RECONNECT_TIMEOUT seconds.
+
     Parameters
     ----------
-    device : ESPDevice
-        The ESPDevice object of the device.
-    type : str
-        The type of the request. Can be one of the following: "HELO", "AUTH", "SET", "SUBSCRIBE", "UNSUBSCRIBE".
-    topic : str
-        The target of the request if applicable.
-    data : Dict
-        The data to send with the request if applicable.
+    device : NETIODevice
+        The device to send to.
+    ws_type : str
+        The type of the request: "HELO", "PING", "SET", "SUBSCRIBE" or "UNSUBSCRIBE". A login goes through
+        device.login().
+    ws_topic : str | None
+        The topic of the request, None for a request without one.
+    ws_data : dict[str, Any] | None
+        The data of the request, None or {} for a request without any.
     resend : bool
         Whether a request that went out is sent again after the connection dropped. False for a request that may
         itself have restarted the device, which then raises CommunicationError once the device is back.
 
     Returns
     -------
-        Upon successful communication returns the direct API response from the device to be further parsed.
+    dict[str, Any]
+        The device's reply, its data under "data". {} for a system/reset that went out before the connection
+        dropped.
+
+    Raises
+    ------
+    DeviceError
+        The device answered with an error; UnauthorizedError, a subclass, for the code Unauthorized.
+    AuthError
+        The device refused a login the request needed.
+    CommunicationError
+        No reply came within the connection's timeout, the connection couldn't be opened or kept dropping for
+        WS_RECONNECT_TIMEOUT seconds, or it dropped after a request with resend False went out.
     """
     # One request at a time on a device's connection: the keep-alive runs in a thread of its own
     with device._ws_lock:
@@ -273,7 +328,7 @@ def _send_request(
 
     request: dict[str, Any] = {"type": ws_type, "reqId": device.ws_req_id}
     unsubscribe_needed = False
-    expected_reqest_id = device.ws_req_id
+    expected_request_id = device.ws_req_id
     # A read by SUBSCRIBE ends its subscription at once, unless the topic is held: the UNSUBSCRIBE would end that too
     if ws_type == "SUBSCRIBE" and not raw and ws_topic not in device._subscriptions:
         unsubscribe_needed = True
@@ -281,6 +336,8 @@ def _send_request(
         request["topic"] = ws_topic
     if ws_data:
         request["data"] = ws_data
+    # How the messages below name the request
+    request_name = ws_type if ws_topic is None else f"{ws_type} of {ws_topic}"
     logger.debug(f"Sending request to {device.host} with payload {request}")
     reconnect_deadline: float | None = None
     last_reconnect: float | None = None
@@ -292,7 +349,7 @@ def _send_request(
             if device.ws is None:
                 raise ConnectionError("Couldn't establish a WebSocket connection")
             sent = False
-            # Due to internal timers it is safer to wait after sending to not overwhelm the device
+            # The device needs a pause after every request
             delay = WS_EXECUTION_DELAY * _delay_factor(device)
             started = perf_counter()
             device.ws.send(json.dumps(request, ensure_ascii=False))
@@ -302,8 +359,7 @@ def _send_request(
             sleep(delay)
             device.ws_req_id += 1
 
-            # Since we do not look for events we should not leave a hanging SUBSCRIBE on the websocket
-            # This is best done right after the SUBSCRIBE, so as little EVENT data gets transmitted
+            # Right after the SUBSCRIBE, so the device sends as few events as possible before the subscription ends
             if unsubscribe_needed:
                 unsubscribe_request: dict[str, Any] = {
                     "type": "UNSUBSCRIBE",
@@ -317,14 +373,14 @@ def _send_request(
                 sleep(delay)
                 device.ws_req_id += 1
 
-            reply = _receive(device.ws, expected_reqest_id, device.host, device)
+            reply = _receive(device.ws, expected_request_id, device.host, device)
 
             device._latency.record(max(perf_counter() - started - paused, 0.0))
             _check_reply(reply, device.host, ws_type, ws_topic)
             return reply
         except WebSocketClosedError:
-            # This most likely means that the device has rebooted, or just lost connection for other reasons.
-            # Keep reconnecting for WS_RECONNECT_TIMEOUT seconds, then consider the connection lost.
+            # Most likely the device restarted or dropped off the network. Reconnects for WS_RECONNECT_TIMEOUT seconds,
+            # then takes the connection for lost.
             if reconnect_deadline is None:
                 reconnect_deadline = perf_counter() + WS_RECONNECT_TIMEOUT
             elif perf_counter() >= reconnect_deadline:
@@ -338,16 +394,16 @@ def _send_request(
                 return {}
             if sent and not resend:
                 raise CommunicationError(
-                    f"The connection to {device.host} dropped after the {ws_type} of {ws_topic} was sent, so the "
-                    "device probably restarted on it. The request wasn't sent again."
+                    f"The connection to {device.host} dropped after the {request_name} was sent, so the device "
+                    "probably restarted on it. The request wasn't sent again."
                 )
             continue
         except (AuthError, DeviceError):
-            # A refused login from reconnecting, or a request the device refused, is not a communication problem
+            # A refused login, or a request the device refused, is not a communication problem
             raise
         except WebSocketTimeoutError as e:
             device._latency.record_timeout()
-            raise CommunicationError(f"Failed to send request to {device.host}", str(e))
+            raise CommunicationError(f"No reply from {device.host} to the {request_name}", str(e))
         except Exception as e:
             raise CommunicationError(f"Failed to send request to {device.host}", str(e))
 
@@ -360,7 +416,15 @@ def _reconnect(device: NETIODevice, deadline: float, last_attempt: float | None)
 
     Returns
     -------
+    float
         The start time of the successful login, to pass as last_attempt if the connection drops again.
+
+    Raises
+    ------
+    CommunicationError
+        No login succeeded by the deadline.
+    AuthError
+        The device refused the login.
     """
     while True:
         if last_attempt is not None:
@@ -406,12 +470,7 @@ def close_connection(ws: Connection | None, graceful: bool = True) -> None:
 
 
 def _gen_file_chunks(file_obj: BufferedIOBase, chunk_size: int = 2048) -> Generator[_FileChunk, None, None]:
-    """Reads a binary file in chunks.
-
-    Yields:
-        Tuple[str, int, int, int, int]:
-            (base64_string, original_chunk_len, chunk_index, bytes_from, bytes_to)
-    """
+    """Reads a binary file to its end in chunks of chunk_size bytes and yields them; an empty file yields none."""
     chunk_iterator = iter(lambda: file_obj.read(chunk_size), b"")
     current_byte = 0
 
@@ -420,7 +479,7 @@ def _gen_file_chunks(file_obj: BufferedIOBase, chunk_size: int = 2048) -> Genera
         b64_string = base64.b64encode(chunk).decode("utf-8")
 
         bytes_from = current_byte
-        bytes_to = current_byte + chunk_len  # Inclusive boundary
+        bytes_to = current_byte + chunk_len  # Exclusive end
 
         yield _FileChunk(
             base64=b64_string,
@@ -441,9 +500,26 @@ def upload_file(
     device: NETIODevice, file: BufferedIOBase, upload_id: str, last_reply_timeout: float | None = None
 ) -> None:
     """
-    Sends the file through upload/chunk. Raises CommunicationError when the device refuses or doesn't answer a chunk.
-    Set last_reply_timeout when the device restarts once the upload ends: the last chunk's reply is awaited that long,
-    and a missing one is taken for the restart.
+    Sends a file to the device through upload/chunk, in chunks of 2048 bytes with a pause between them, and keeps the
+    connection to itself until the upload ends. An empty file sends nothing. Doesn't log in or reconnect: the upload
+    needs the device object's connection and fails when it drops.
+
+    Parameters
+    ----------
+    device : NETIODevice
+        The device to upload to.
+    file : BufferedIOBase
+        The file, read to its end.
+    upload_id : str
+        The uploadId of the device's reply to the request that started the upload.
+    last_reply_timeout : float | None
+        For an upload the device restarts on: how long the last chunk's reply is awaited, in seconds, a missing one
+        taken for the restart. The other replies, and every reply with None, are awaited UPLOAD_CHUNK_TIMEOUT seconds.
+
+    Raises
+    ------
+    CommunicationError
+        The device object has no connection, or the device refused or didn't answer a chunk.
     """
     # The whole upload is one use of the connection: a keep-alive between two chunks would read a chunk's reply
     with device._ws_lock:
@@ -453,7 +529,7 @@ def upload_file(
 def _upload_file(device: NETIODevice, file: BufferedIOBase, upload_id: str, last_reply_timeout: float | None) -> None:
     """upload_file() once the device's connection is this thread's."""
     if device.ws is None:
-        raise CommunicationError("No websocket connection associated with the device")
+        raise CommunicationError("No WebSocket connection associated with the device")
     CHUNK_SIZE = 2048
     file_chunks = list(_gen_file_chunks(file, CHUNK_SIZE))
     chunks_total = len(file_chunks)
@@ -481,7 +557,9 @@ def _upload_file(device: NETIODevice, file: BufferedIOBase, upload_id: str, last
                 if isinstance(e, WebSocketTimeoutError) and not restarts:
                     device._latency.record_timeout()
                 if restarts:
-                    logger.debug(f"Device {device.host} didn't answer the last chunk ({type(e).__name__}), restarting")
+                    logger.debug(
+                        f"Device {device.host} didn't answer the last chunk ({type(e).__name__}), taken for its restart"
+                    )
                     return
                 raise CommunicationError(f"Device {device.host} didn't answer {position} ({type(e).__name__})") from e
             if reply["status"] != "OK":
@@ -503,6 +581,45 @@ def chunk_file_upload(
     chunk_total: int = 1,
     complete: bool = True,
 ) -> dict[str, Any]:
+    """
+    Sends one chunk of an upload through upload/chunk and returns the device's reply. Takes no lock and makes no pause:
+    upload_file() does both.
+
+    Parameters
+    ----------
+    device : NETIODevice
+        The device to upload to.
+    byte_data : str
+        The chunk in base64.
+    bytes_from : int
+        The chunk's first byte in the file.
+    bytes_to : int
+        The end of the chunk in the file, exclusive.
+    bytes_total : int
+        The file's size in bytes.
+    upload_id : str
+        The uploadId of the device's reply to the request that started the upload.
+    chunk_index : int
+        The chunk's index, from 0.
+    chunk_total : int
+        The number of chunks.
+    complete : bool
+        Whether this is the last chunk.
+
+    Returns
+    -------
+    dict[str, Any]
+        The device's reply.
+
+    Raises
+    ------
+    CommunicationError
+        The device object has no connection.
+    WebSocketClosedError
+        The connection is closed.
+    WebSocketTimeoutError
+        No reply came within the connection's timeout.
+    """
     chunk_topic = "upload/chunk"
     ws_type = "SET"
     chunk_data = {
@@ -526,11 +643,11 @@ def chunk_file_upload(
         **ws_request,
         "data": {
             **chunk_data,
-            "b64Data": f"... [{len(byte_data)} bytes] ...",
+            "b64Data": f"... [{len(byte_data)} base64 characters] ...",
         },
     }
     if device.ws is None:
-        raise CommunicationError("No websocket connection associated with the device")
+        raise CommunicationError("No WebSocket connection associated with the device")
     logger.debug(f"Sending request to {device.host} with payload {_debug_request}")
     req_id = ws_request["reqId"]
     started = perf_counter()
@@ -542,24 +659,57 @@ def chunk_file_upload(
 
 
 def generate_salt() -> str:
+    """Returns a salt for an AUTH token: the SHA-256 hex digest of a random number."""
     base = random.randint(0, 2**32)
-    # create a sha256 hash of the base
     return hashlib.sha256(str(base).encode()).hexdigest()
 
 
 def generate_password_hash(username: str, password: str, public_key: str) -> str:
+    """
+    Returns a user's password hash, as users/create takes it and an AUTH token is built from: the SHA-256 of the
+    username, the device's public key and the password, in base64.
+
+    Parameters
+    ----------
+    username : str
+        The user's name.
+    password : str
+        The user's password.
+    public_key : str
+        The publicKey of the device's HELO reply.
+
+    Returns
+    -------
+    str
+        The password hash, in base64.
+    """
     salted_hash = hashlib.sha256(f"{username}{public_key}{password}".encode()).digest()
-    # convert the salted hash to base64
     return base64.b64encode(salted_hash).decode()
 
 
 def generate_password_token(salt: str, password_hash: str) -> tuple[str, str]:
-    # create a sha256 hash of the salt and password hash
+    """Returns the salt and the SHA-256 hex digest of the salt and the password hash, for generate_auth_token()."""
     pwd_hash = hashlib.sha256(f"{salt}{password_hash}".encode()).hexdigest()
     return salt, pwd_hash
 
 
 def generate_auth_token(password_token: tuple[str, str], local_timestamp: int) -> str:
+    """
+    Returns the token of an AUTH request: the salt, a dot, and the SHA-256 hex digest of the device's time in tens of
+    seconds and the password token's digest.
+
+    Parameters
+    ----------
+    password_token : tuple[str, str]
+        The salt and digest from generate_password_token().
+    local_timestamp : int
+        The localTimestamp of the device's HELO reply, its time in seconds.
+
+    Returns
+    -------
+    str
+        The token, the salt and the digest joined by a dot.
+    """
     time_mark = str(math.floor(local_timestamp / 10))
     token_hash = hashlib.sha256(f"{time_mark}{password_token[1]}".encode()).hexdigest()
     return f"{password_token[0]}.{token_hash}"
@@ -580,6 +730,35 @@ def _check_auth_reply(reply: dict[str, Any], host: str) -> None:
 
 
 def login(device: NETIODevice, timestamp: int, public_key: str, username: str, password: str) -> dict[str, Any]:
+    """
+    Sends the AUTH request of a login on the device object's connection, after its HELO, and returns the device's
+    reply.
+
+    Parameters
+    ----------
+    device : NETIODevice
+        The device to log in to.
+    timestamp : int
+        The localTimestamp of the HELO reply.
+    public_key : str
+        The publicKey of the HELO reply.
+    username : str
+        The user to log in as.
+    password : str
+        The user's password.
+
+    Returns
+    -------
+    dict[str, Any]
+        The device's reply.
+
+    Raises
+    ------
+    CommunicationError
+        The device object has no connection, or the request or its reply failed.
+    AuthError
+        The device refused the login, with the code it sent, such as InvalidCredentials or TooManyFailLogin.
+    """
     salt = generate_salt()
     password_hash = generate_password_hash(username, password, public_key)
     password_token = generate_password_token(salt, password_hash)
@@ -591,7 +770,7 @@ def login(device: NETIODevice, timestamp: int, public_key: str, username: str, p
         "token": auth_token,
     }
     if device.ws is None:
-        raise CommunicationError("No websocket connection associated with the device")
+        raise CommunicationError("No WebSocket connection associated with the device")
     try:
         device.ws.send(json.dumps(request, ensure_ascii=False))
         logger.debug(f"Sending authentication request to {device.host}, payload: {request}")
@@ -612,6 +791,41 @@ def device_init_login(
     password: str,
     host: str,
 ) -> dict[str, Any]:
+    """
+    Sends the AUTH request of a login on a connection no device object holds yet, after its HELO, and returns the
+    device's reply. Like login(), but the caller counts the request IDs.
+
+    Parameters
+    ----------
+    ws : Connection
+        The connection to log in on.
+    ws_req_id : int
+        The request's reqId.
+    timestamp : int
+        The localTimestamp of the HELO reply.
+    public_key : str
+        The publicKey of the HELO reply.
+    username : str
+        The user to log in as.
+    password : str
+        The user's password.
+    host : str
+        The device's host, for the log.
+
+    Returns
+    -------
+    dict[str, Any]
+        The device's reply.
+
+    Raises
+    ------
+    AuthError
+        The device refused the login, with the code it sent, such as InvalidCredentials or TooManyFailLogin.
+    WebSocketClosedError
+        The connection is closed.
+    WebSocketTimeoutError
+        No reply came within the connection's timeout.
+    """
     salt = generate_salt()
     password_hash = generate_password_hash(username, password, public_key)
     password_token = generate_password_token(salt, password_hash)
@@ -638,12 +852,41 @@ def device_init_request(
     data: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
-    This is a simplified version of the send_request() function used for communication between PyNetioConf and a device
-    which is yet to initialize.
+    Sends a request on a connection and returns the reply: the requests of initialize_esp() and, on 5.1.0 and newer,
+    the HELO of every login. Unlike send_request(), it takes no lock, makes no pause, doesn't log in or reconnect, and
+    sends a SUBSCRIBE as it is, never as a GET on 5.4.0 and newer. A SUBSCRIBE is followed by an UNSUBSCRIBE with reqId
+    ws_req_id + 1, so the next free one is ws_req_id + 2.
+
+    Parameters
+    ----------
+    ws : Connection
+        The connection to send on.
+    ws_req_id : int
+        The request's reqId.
+    type : str
+        The type of the request, such as "HELO" or "SUBSCRIBE".
+    host : str
+        The device's host, for the log.
+    topic : str | None
+        The topic of the request, None for a request without one.
+    data : dict[str, Any] | None
+        The data of the request, None or {} for a request without any.
+
+    Returns
+    -------
+    dict[str, Any]
+        The device's reply.
+
+    Raises
+    ------
+    DeviceError
+        The device answered with an error; UnauthorizedError, a subclass, for the code Unauthorized.
+    CommunicationError
+        The request couldn't be sent, or no reply came within the connection's timeout.
     """
     request: dict[str, Any] = {"type": type, "reqId": ws_req_id}
     unsubscribe_needed = False
-    expected_reqest_id = ws_req_id
+    expected_request_id = ws_req_id
     if type == "SUBSCRIBE":
         unsubscribe_needed = True
     if topic:
@@ -654,7 +897,7 @@ def device_init_request(
     try:
         ws.send(json.dumps(request, ensure_ascii=False))
 
-        # Since we do not look for events we should not leave a hanging SUBSCRIBE on the websocket
+        # A read by SUBSCRIBE leaves no subscription
         if unsubscribe_needed:
             ws_req_id += 1
             unsubscribe_request: dict[str, Any] = {
@@ -665,10 +908,13 @@ def device_init_request(
                 unsubscribe_request["topic"] = topic
             logger.debug(f"Sending request to {host} with payload {unsubscribe_request}")
             ws.send(json.dumps(unsubscribe_request, ensure_ascii=False))
-        reply = _receive(ws, expected_reqest_id, host)
+        reply = _receive(ws, expected_request_id, host)
         _check_reply(reply, host, type, topic)
         return reply
     except DeviceError:
         raise
+    except WebSocketTimeoutError as e:
+        request_name = type if topic is None else f"{type} of {topic}"
+        raise CommunicationError(f"No reply from {host} to the {request_name}", str(e))
     except Exception as e:
         raise CommunicationError(f"Failed to send request to {host}", str(e))

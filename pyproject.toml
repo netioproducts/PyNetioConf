@@ -9,7 +9,7 @@ maintainers = [
     { name = "Jakub Šperl", email = "jsperl@netio.eu" }
 ]
 
-description = "Universal module to control and configure all NETIO devices"
+description = "Control and configure NETIO power distribution devices (firmware 2.x-5.x)"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -82,6 +82,6 @@ max-nested-blocks = 3
 "src/PyNetioConf/ESPCore/esp_540_device.py" = ["PLR0915"]
 "src/PyNetioConf/ESPCore/esp_api.py" = ["C901", "PLR0912", "PLR0915", "PLR2004"]
 "src/PyNetioConf/ESPCore/esp_device.py" = ["C901", "PLR2004"]
-"src/PyNetioConf/ESPCore/esp_device_init.py" = ["C901", "PLR0912", "PLR0915", "PLR1702", "PLR2004"]
+"src/PyNetioConf/ESPCore/esp_device_init.py" = ["C901", "PLR0912", "PLR0915", "PLR2004"]
 "src/PyNetioConf/ESPCore/ws_api.py" = ["C901", "PLR0912", "PLR0915", "PLR1702", "PLR2004", "SIM102"]
 "src/PyNetioConf/NetioManager.py" = ["PLR2004"]

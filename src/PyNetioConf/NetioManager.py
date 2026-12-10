@@ -16,7 +16,9 @@ from .netio_device import NETIODevice
 
 class NetioManager:
     """
-    A class to create and manage NETIO devices across a session.
+    Creates the device objects and keeps them, so init_device() gives the object the manager already has for the same
+    device, user and scheme. The manager stays alive until the interpreter exits, and then logs out of every device it
+    has.
     """
 
     def __init__(self) -> None:
@@ -25,8 +27,7 @@ class NetioManager:
 
     def logout_all(self) -> None:
         """
-        Logs out of all connected devices, keeps the device list, but invalidates the sessions, if a request will be
-        sent to any of the devices, a new session will be created.
+        Logs out of every device the manager has. The device objects stay, and a request through one logs in again.
         """
         for device in self._connected_devices:
             if device.session_id != "" or device.ws is not None:
@@ -44,42 +45,64 @@ class NetioManager:
         **kwargs: Any,
     ) -> NETIODevice:
         """
-        Initialize a Netio device object, create a connection to the device, get its platform type and return
-        an object based on that platform.
+        Connects to a device, logs in and returns its device object, of the class for the device's firmware version.
 
         Parameters
         ----------
-        host: str
-            Device IP address or hostname, without any URL parts such as 'http://' and without a port
-        username: str
-            Username that will be used to log in to the device. (Note many actions require administrator privileges)
-        password: str
-            Password for the user.
-        keep_alive: bool
-            If True, the connection will be kept alive by sending a keep alive packet every 120 seconds.
-        use_https: bool
-            Makes the communication with the device based on HTTPs, the protocol must be enabled on the device
-            in the security settings.
-        port: int | None
+        host : str
+            The device's IP address or host name, without a scheme such as 'http://', a path or a port.
+        username : str
+            The user to log in as. The user's privileges decide what the device object can do.
+        password : str
+            The user's password.
+        keep_alive : bool
+            Whether the device object pings the device every 120 s to keep its session open. On firmware 5.1.x it
+            sends nothing.
+        use_https : bool
+            Whether to connect over HTTPS, which the device's web server has to have enabled. Except on the 5.0.x
+            beta, it silences urllib3's InsecureRequestWarning for the whole process.
+        port : int | None
             The port of the device's web server, for one that doesn't listen on its scheme's own port. None is that
-            port: 80 for HTTP, 443 for HTTPS.
-        kwargs: dict[str, Any]
-            Used mainly for setting up custom SSL options while using HTTPS
+            port: 80 for HTTP, 443 for HTTPS. The 5.0.x beta ignores it.
+        **kwargs : Any
+            The TLS settings of the WebSocket connection on firmware 5.1.0 and newer, used whenever the device object
+            connects over HTTPS, also after it follows the device's web server to HTTPS; the 5.0.x beta ignores them.
+            By default neither the device's certificate nor its host name is checked. The library's other HTTPS
+            connections, on firmware older than 5.1.0 and for the uploads on 5.1.x, never check them.
+
+            - ssl_context (ssl.SSLContext): used as it is, in place of the settings below.
+            - ssl_cert_reqs (ssl.VerifyMode): whether the certificate is checked, ssl.CERT_NONE by default.
+            - ssl_check_hostname (bool): whether the host name is checked, False by default. True needs ssl_cert_reqs
+              ssl.CERT_REQUIRED or ssl.CERT_OPTIONAL.
+            - ssl_ca_certs (str): a file of CA certificates to check the certificate against.
+            - ssl_ca_cert_path (str): a directory of CA certificates, the capath of load_verify_locations().
+            - ssl_certfile, ssl_keyfile, ssl_password (str): a client certificate, its key and the key's password.
+            - ssl_ciphers (str): the cipher suites, in OpenSSL's format.
+            - ssl_ecdh_curve (str): the curve for the ECDH key exchange.
 
         Returns
         -------
-            NETIODevice compatible object based on the platform of the connected device. A device this manager is
-            already connected to as the same user, over the same scheme, gives the object it has, with no new session:
-            at the same host and port, or, on 5.x firmware, the same device under another address. A changed password
-            logs that object in again. Another user gets an object and a session of their own.
+        NETIODevice
+            The device object. The object the manager already has for the same device, user and scheme comes back
+            with its own keep-alive and TLS settings. For the same host and port, it comes back without a new session.
+            For another address, on firmware 5.1.0 and newer, it comes back after a session opened to read the
+            device's serial number and closed again. A changed password logs that object in again. Another user gets
+            an object and a session of their own.
 
         Raises
         ------
         InvalidParameterValueError
-            The host holds a scheme, a path or a port, or the port isn't a whole number from 1 to 65535. Nothing is
-            sent.
+            The host holds a scheme, a path or a port, or the port isn't a whole number from 1 to 65535; nothing is
+            sent. Or, after connecting, the device's firmware has a major version other than 2 to 5.
+        ValueError
+            The host has one colon without a number after it, such as 'device:abc'. Nothing is sent.
+        AuthError
+            Firmware 5.x refuses the login.
         CommunicationError
-            The device can't be reached.
+            The device can't be reached, or firmware 2.x to 4.x refuses the login.
+        requests.exceptions.RequestException
+            Firmware 2.x to 4.x, or a device taken for it when the WebSocket connection fails, doesn't reply in time or
+            replies with something other than JSON.
         """
         self._check_target(host, port)
         existing = self._connected(host, port, username, use_https)
@@ -139,17 +162,37 @@ class NetioManager:
 
     def update_device(self, netio_device: NETIODevice, **kwargs: Any) -> NETIODevice:
         """
-        Update the device object in the device list and return its new instance,
-        main use for updating firmware between major versions.
+        Creates a new device object for a device, such as after a firmware update, and puts it in the old object's
+        place. The firmware update methods call it. It doesn't log the old object out.
 
         Parameters
         ----------
-        netio_device: NETIODevice
-            The device object to update.
+        netio_device : NETIODevice
+            The old device object. Without it in its list, the manager replaces the object it has for the same host
+            and port.
+        **kwargs : Any
+            The TLS settings, as init_device() takes them. The old object's aren't carried over. And ws_expected: True
+            for a device known to answer over WebSocket, as after a firmware update, gives 15 connection attempts
+            instead of 3.
 
         Returns
         -------
-            The updated device object.
+        NETIODevice
+            The new device object, of the class for the device's firmware version, logged in with the old object's
+            user, password, scheme, port and keep-alive.
+
+        Raises
+        ------
+        CommunicationError
+            The manager has neither the object nor one for its host and port, and nothing is sent. Or the device can't
+            be reached, or firmware 2.x to 4.x refuses the login.
+        AuthError
+            Firmware 5.x refuses the login.
+        InvalidParameterValueError
+            After connecting, the device's firmware has a major version other than 2 to 5.
+        requests.exceptions.RequestException
+            Firmware 2.x to 4.x, or a device taken for it when the WebSocket connection fails, doesn't reply in time or
+            replies with something other than JSON.
         """
         index = self._device_index(netio_device)
         updated_device = esp_device_init.initialize_esp(
@@ -181,16 +224,28 @@ class NetioManager:
     @staticmethod
     def parse_fw_version(host: str) -> tuple[int, int, int]:
         """
-        Parse the firmware info string and return the version numbers.
+        Reads the device's firmware version through the JSON API of firmware 2.x to 4.x, as get_info() does.
 
         Parameters
         ----------
-        host: str
-            The URL of the device.
+        host : str
+            The device's IP address or host name.
 
         Returns
         -------
-            A tuple containing the major, minor and bugfix version numbers.
+        tuple[int, int, int]
+            The major, minor and patch version.
+
+        Raises
+        ------
+        requests.exceptions.RequestException
+            The device can't be reached, doesn't reply within 300 s, or replies with something other than JSON.
+        ConnectionError
+            The reply has no data.
+        KeyError
+            The reply's data has no version.
+        ValueError
+            The version has no major, minor and patch number.
         """
         fw_info = NetioManager.get_info(host)["data"]["version"]
         fw_version = fw_info.split("-")[0]
@@ -207,15 +262,25 @@ class NetioManager:
     @staticmethod
     def get_info(host: str) -> dict[str, Any]:
         """
-        Get version information from the device.
+        Reads the device's version information through the JSON API of firmware 2.x to 4.x: a getVersion request
+        without a session, over plain HTTP to /api on port 80.
 
         Parameters
         ----------
-        host: str
-            IP address of the device.
+        host : str
+            The device's IP address or host name.
+
         Returns
         -------
-            Dictionary containing the version info from the device
+        dict[str, Any]
+            The device's reply, the information in its data.
+
+        Raises
+        ------
+        requests.exceptions.RequestException
+            The device can't be reached, doesn't reply within 300 s, or replies with something other than JSON.
+        ConnectionError
+            The reply has no data.
         """
         session = requests.Session()
         json_payload = {"sessionId": "", "action": "getVersion"}
@@ -237,20 +302,33 @@ class NetioManager:
     @staticmethod
     def esp_get_platform(host: str) -> tuple[str, str]:
         """
-        Get platform information from the device, as well as the serial number.
+        Reads the device's platform and serial number through the JSON API of firmware 2.x to 4.x, as get_info()
+        does.
 
         Parameters
         ----------
-        host: str
-            URL of the device.
+        host : str
+            The device's IP address or host name.
 
         Returns
         -------
-            A tuple containing the platform type and the serial number.
+        tuple[str, str]
+            The platform and the serial number, the reply's platform and deviceSN.
+
+        Raises
+        ------
+        requests.exceptions.RequestException
+            The device can't be reached, doesn't reply within 300 s, or replies with something other than JSON.
+        ConnectionError
+            The reply has no data.
+        ValueError
+            The reply's data has no platform.
+        KeyError
+            The reply's data has no deviceSN.
         """
         json_response = NetioManager.get_info(host)
 
         if "platform" not in json_response["data"]:
-            raise ValueError("Invalid response from device")  # todo custom exception
+            raise ValueError("Invalid response from device")
 
         return json_response["data"]["platform"], json_response["data"]["deviceSN"]

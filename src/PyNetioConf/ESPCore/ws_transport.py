@@ -144,7 +144,7 @@ class Connection:
         url : str
             The device's WebSocket URL, ws://<host>/emweb or wss://<host>/emweb.
         ssl_context : ssl.SSLContext | None
-            The TLS settings of a wss:// connection. None takes Python's defaults, which verify the certificate.
+            The TLS settings: required for a wss:// URL, None for a ws:// one.
         timeout : float | None
             How long recv() waits for a message, in seconds; settimeout() changes it.
 
@@ -152,6 +152,8 @@ class Connection:
         ------
         WebSocketError
             The connection couldn't be opened within OPEN_TIMEOUT seconds.
+        ValueError
+            ssl_context is None for a wss:// URL, or given for a ws:// one.
         """
         self.url = url
         self._timeout = timeout
@@ -166,6 +168,7 @@ class Connection:
             raise WebSocketError(f"Couldn't open {url}: {error!r}") from error
 
     async def _open(self, url: str, ssl_context: ssl.SSLContext | None) -> ClientConnection:
+        """Opens the connection on the event loop and starts its reader."""
         # Compression isn't negotiated by the devices. The devices' sessions are kept alive by PyNetioConf's own PING
         # requests, and their replies have no size limit.
         ws = await connect(
@@ -217,9 +220,11 @@ class Connection:
         return self._ws.state is State.OPEN
 
     def gettimeout(self) -> float | None:
+        """Returns how long recv() waits for a message, in seconds; None without limit."""
         return self._timeout
 
     def settimeout(self, timeout: float | None) -> None:
+        """Sets how long recv() waits for a message, in seconds; None waits without limit."""
         self._timeout = timeout
 
     def send(self, message: str) -> None:
@@ -269,5 +274,6 @@ class Connection:
         self._run(self._abort())
 
     async def _abort(self) -> None:
+        """Aborts the socket and waits until the connection counts as closed."""
         self._ws.transport.abort()
         await self._ws.wait_closed()

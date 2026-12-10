@@ -4,108 +4,43 @@ All notable changes to PyNetioConf are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [PEP 440](https://peps.python.org/pep-0440/) version numbers.
+Changes up to 0.2.0 are in [CHANGELOG.txt](CHANGELOG.txt), in an older format.
 
 ## [Unreleased]
-
-### Changed
-
-- `NetioManager.init_device()` returns the device object the manager already has for a device it is connected to as
-  the same user over the same scheme, in place of a second object and session: for the same host and port, and on
-  5.x firmware for the same device under another address, by its serial number. A changed password logs that object
-  in again. Another user still gets an object of their own. This breaks code that relied on two sessions of one user
-  through one manager.
-- `init_device()` raises `CommunicationError` when the device can't be reached; it raised a bare
-  `NotImplementedError`, which breaks code that caught that.
-- Device objects on 5.x firmware have the device's serial number in `sn_number`, which was empty.
-- A device on firmware 5.3.x gets an `ESP530Device`, a new class between `ESP520Device`, which now serves 5.2.x
-  alone, and `ESP540Device`. It is an `ESP520Device` by inheritance; code that compares the exact class breaks.
-- `get_firmware_updates_list()`, `is_update_available()` and `update_firmware_online()` follow the device's
-  `system/lock` by the events it sends instead of reading it five times a second. A check for updates sends about
-  half the requests: 13 instead of 27 on 5.4.0, about 20 instead of 35 to 50 on 5.1.3.
-- The WebSocket connection to 5.x devices is made with `websockets` instead of `websocket-client`, which is no longer
-  a dependency. The methods, their arguments and the `ssl_*` arguments of `init_device()` are unchanged. `device.ws`
-  and the `ws_connection` argument of the 5.x device classes are now a `PyNetioConf.ESPCore.ws_transport.Connection`,
-  which breaks code that passes or uses a `websocket.WebSocket` there. The frame-level debug lines of `websockets` are off; set the logger
-  `PyNetioConf.ESPCore.ws_transport.frames` to `DEBUG` to see them.
-- On 5.x firmware the pause after each request is 30 ms instead of 35 ms, and it and the 0.1 s pause between upload
-  chunks grow on Wi-Fi (×1.5), over HTTPS (×1.75) and with a slow device (×1.15 above 75 ms, ×1.15 more above 250 ms).
-  Connecting reads the Ethernet and Wi-Fi status, two more requests.
-- On an NBUS master (firmware 5.4.0), switching or configuring a client's output or input no longer reads the output
-  or input list before every request. The list is read once, and again when an id isn't in it. An output that left
-  the master since is refused by the device, as `DeviceError` or `CommunicationError`, not as `InvalidSocketIndex`.
-
-- `upload_mqtt_ca_certificate()`, `upload_mqtt_client_certificate()`, `upload_mqtt_client_key()`,
-  `upload_https_certificate()` and `upload_https_private_key()` raise `InvalidParameterValueError` before sending a
-  file that is empty, larger than 8192 bytes, or not PEM of its kind: certificates, or one unencrypted private key.
-  They sent any file, which the device stored.
-- `import_config()` raises `InvalidParameterValueError` for a file that isn't a JSON object, or isn't a path or a file
-  object, before sending anything. It raised `json.JSONDecodeError`, `TypeError` or `AttributeError`, which breaks code
-  that caught those.
-- `get_mqttflex_state()` returns `config` as a dict instead of a JSON string, on 5.x firmware. This breaks code that
-  parsed the string.
-- `set_mqttflex_state()` raises `InvalidParameterValueError` before sending a config the firmware doesn't apply or
-  handle, and `DeviceError` with the code `ConfigNotApplied` when the device doesn't store the config or stores it
-  and doesn't apply it, on 5.x firmware. It sent any config and returned.
-- `create_rule()`, `create_pab()`, `create_watchdog()` and `create_schedule()` raise `InvalidParameterValueError`
-  before sending anything for an `enable` that isn't a bool, a name that isn't 1 to 15 characters or holds a `/`, a
-  config that isn't a dict, lacks a key the firmware needs or is over 1024 bytes as JSON, an interval without
-  `from` (0 to 86399), `to` (0 to 86400) or a bool for each day, and an empty interval list, which the firmware up to
-  5.4.0 doesn't handle, on 5.x firmware. `set_rule()`, `set_pab()`, `set_watchdog()` and `set_schedule()` check the
-  config and the intervals the same way. They sent any value as given. This breaks code that passes, for example, `1`
-  as `enable`.
-- The same creates return once the device lists the new element and gives it by name, at least 1 s after the device's
-  answer, and raise `CommunicationError` when it doesn't within 5 s. Firmware 5.4.0 answers a create before either.
-- `set_server_settings()` raises `InvalidParameterValueError` before reading or sending anything when `http_enable` or
-  `https_enable` isn't a bool, or a port isn't a whole number from 1 to 65535, on 5.x firmware. A port of the server
-  in use raised `NotImplementedError`, a port of the other server was sent and the device refused it, and an enable
-  that wasn't a bool chose the server by its truth. This breaks code that passes `0` or `1` as an enable.
-- `set_output()`, on every firmware, and on 5.x `set_outputs_unified()`, `set_output_schedule_state()`,
-  `switch_output_group()`, `set_cloud_state()` and `set_user_privilege()` raise `InvalidParameterValueError` before
-  sending anything for a state that isn't a bool. They took any value by its truth, so `set_output(4, "off")`
-  switched the output on. This breaks code that passes `0`, `1` or a string as a state.
-- `set_system_settings()`, and with it `rename_device()` and `set_periodic_restart()`, raises
-  `InvalidParameterValueError` before reading or sending anything, on 5.x firmware, for a device name that isn't a
-  string of 1 to 64 characters, a `periodic_restart` or `syslog_enable` that isn't a bool, a restart period that isn't
-  a whole number of 10 to 4294967295 minutes, and a syslog server that is neither an IPv4 address nor empty. They
-  were sent as given. This breaks code that sets a restart period below 10 minutes or a hostname as the syslog server.
-  The new constants are `DEVICE_NAME_MAX`, `RESTART_PERIOD_MIN` and `RESTART_PERIOD_MAX`.
-- `set_system_datetime()` raises `InvalidParameterValueError` before reading or sending anything, on 5.x firmware,
-  for an `ntp_enabled` that isn't a bool, an NTP server that isn't a string of at most 128 characters, a time that
-  isn't a whole number from 0 to 4294967295, and a timezone the device's firmware doesn't have: the names are in the
-  new constants `TIMEZONES` and, from firmware 5.3.0, `TIMEZONES_SINCE_5_3`. They were sent as given, and the device
-  kept an unknown timezone without applying it. This breaks code that sets another timezone name.
 
 ### Added
 
 - `init_device()` takes a keyword `port`, for a device whose web server doesn't listen on port 80 (HTTP) or 443
   (HTTPS). The device object keeps it as `port` and uses it for the WebSocket and for every HTTP request and upload.
-  A `host` that holds a port, a scheme or a path raises `InvalidParameterValueError`; `192.168.1.10:8080` as host
-  worked for the WebSocket before, which breaks code that passed it.
-- `set_server_settings()` and `import_config()` follow a change of the port of the web server the device runs: the
-  device object logs in on the new port and keeps it in `port`. They raised `NotImplementedError` before sending
-  anything, which breaks code that relied on that. `load_defaults()` puts a device object that was connected on
-  another port back on port 80.
+  The 5.0.x beta ignores it. A `host` that holds a port, a scheme or a path raises `InvalidParameterValueError`;
+  `192.168.1.10:8080` as host worked for the WebSocket before, which breaks code that passed it.
+- On firmware 5.1.0 and newer, `set_server_settings()` and `import_config()` follow a change of the port of the web
+  server the device runs: the device object logs in on the new port and keeps it in `port`. `set_server_settings()`
+  raised `NotImplementedError` for such a change before sending anything, which breaks code that relied on that.
+  `load_defaults()` puts a device object that was connected on another port back on port 80.
 - The device's methods are also available in groups: `device.outputs.set(1, True)` for `device.set_output(1, True)`,
   `device.rules.create(...)`, `device.protocols.mqtt.set_state(...)`. The groups are `outputs` (with `outputs.groups`),
   `inputs`, `measurement`, `nbus`, `rules`, `watchdogs`, `pabs`, `schedules`, `users`, `network`, `system`, `firmware`
   and `protocols` with one group per protocol. `PyNetioConf.groups.GROUPED` maps every method to its grouped name.
   The methods on the device itself stay; `login()`, `logout()` and `ping()` have no group.
 - `set_output_power_up_state(output_id, state)` with an `OutputPowerUpState` from `constants` (`ON`, `OFF`, `LAST`), and
-  `set_output_power_up_interval(output_id, power_up_interval)` in milliseconds, on 5.x firmware.
-- `reset_global_consumption_counter()` resets the consumption counter of all outputs together on 5.x firmware.
+  `set_output_power_up_interval(output_id, power_up_interval)` in milliseconds, on firmware 5.1.0 and newer.
+- `reset_global_consumption_counter()` resets the consumption counter of all outputs together on firmware 5.1.0 and
+  newer.
 - `DeviceError` and `UnauthorizedError` (also a `PermissionError`) are raised on 5.x firmware when the device answers a
   request with an error, with the device's `code`, `message` and the request's `topic`. A refused setter returned as if
   it had succeeded, and a refused getter failed with `KeyError: 'data'`. This breaks code that read a refused reply's
   `status` itself or expected a refused call to return.
 - `rename_input(input_id, name)` and `set_input_temperature_unit(input_id, unit)` with a `TemperatureUnit` from
-  `constants` (`CELSIUS`, `FAHRENHEIT`), on 5.x firmware. `input_count` is declared on `NETIODevice`, 0 below 5.x.
+  `constants` (`CELSIUS`, `FAHRENHEIT`), on firmware 5.1.0 and newer. `input_count` is declared on `NETIODevice`, 0 on
+  firmware 2.x to 4.x and the 5.0.x beta.
 - `set_rule(name, enabled, config)`, `set_pab(name, enabled, config)` and `set_watchdog(name, enabled, config)` change
   an existing rule, PAB or watchdog, `None` keeping what the device has, and `set_schedule(name, intervals)` replaces a
-  schedule's intervals, on 5.x firmware. The device doesn't rename any of them.
-- `delete_watchdog_by_name(name)` on 5.x firmware.
+  schedule's intervals, on firmware 5.1.0 and newer. The device doesn't rename any of them.
+- `delete_watchdog_by_name(name)` on firmware 5.1.0 and newer.
 - `get_system_settings()` returns the device name, the periodic restart and the syslog settings. `set_system_settings`
-  takes `syslog_enable`, `syslog_server` and `syslog_port` on 5.x firmware, where a syslog change takes effect only
-  after a restart; firmware older than 5.0.0 raises `NotImplementedError` for them.
+  takes `syslog_enable`, `syslog_server` and `syslog_port` on firmware 5.1.0 and newer, where a syslog change takes
+  effect only after a restart; firmware 2.x to 4.x and the 5.0.x beta raise `NotImplementedError` for them.
 - Output groups, on firmware 5.4.0 and newer: `get_output_groups()`, `get_output_group(group_id)`,
   `set_output_group(group_id, name, power_up_state, reset_delay, outputs)`, `set_output_group_id(output_id, group_id)`,
   `set_output_group_action(group_id, action)`, `switch_output_group(group_id, state)`, and a group's schedule with
@@ -117,21 +52,91 @@ and this project uses [PEP 440](https://peps.python.org/pep-0440/) version numbe
 - NBUS, on firmware 5.4.0 and newer: `has_nbus()`, `get_nbus_settings()`, `set_nbus_settings(enabled, role)` with an
   `NbusRole` from `constants`, `discover_nbus_devices(timeout)`, `get_nbus_devices()`, `delete_nbus_device(device_sn)`,
   `locate_nbus_device(device_sn)`, `set_nbus_device_order(device_sns)`, `set_nbus_device_group(device_sn, group_id)`,
-  which puts every output of a client into an output group, and `get_nbus_mapping()`. Experimental until
-  firmware 5.4.0 is released, like the output groups. Older firmware raises `FeatureNotSupported`, and so does a 5.4.0
-  device without NBUS for the settings and the discover.
+  which puts every output of a client into an output group and raises `DeviceError` (`ConfigNotApplied`) when they
+  aren't in it within 2 s, and `get_nbus_mapping()`. Experimental until firmware 5.4.0 is released, like the output
+  groups. `has_nbus()` returns `False` on older firmware, where the other NBUS methods raise `FeatureNotSupported`, and
+  on a 5.4.0 device without NBUS, where the settings and the discover raise it.
 - On an NBUS master, the output methods take the clients' outputs, and `set_outputs_unified()` switches them too; the
-  input methods take the clients' inputs. `output_count` and `input_count` stay the device's own.
+  input methods take the clients' inputs. `output_count` and `input_count` stay the device's own. An output that has
+  left the line since the master's output list was last read is refused by the device, as `DeviceError` or
+  `CommunicationError`, not with `InvalidSocketIndex`.
 - `remove_from_cloud()` (`protocols.cloud.remove()`) removes the device from NETIO Cloud, as the web interface's
-  "Remove device" button does, on 5.x firmware. NETIO Cloud has to be enabled. It returns once the device reads as not
-  registered, and raises `CommunicationError` when it doesn't within 30 s.
+  "Remove device" button does, on firmware 5.1.0 and newer. NETIO Cloud has to be enabled, and MQTT and Netio Push
+  disabled. It returns once the device reads as not registered, and raises `CommunicationError` when it doesn't within
+  30 s.
 
 ### Changed
 
-- The dependencies have minimum versions: `websocket-client` 1.9.2, `requests` 2.34.2 and `urllib3` 2.8.0.
-- `system_reset()` reads the uptime first, so a reset on a connection the device had dropped is no longer lost, waits
-  until the device is reachable again, about 10 s instead of 5 s, and raises `CommunicationError` when the device
-  didn't restart.
+- `NetioManager.init_device()` returns the device object the manager already has for a device it is connected to as
+  the same user over the same scheme, in place of a second object and session: for the same host and port, and on
+  firmware 5.1.0 and newer for the same device under another address, by its serial number. A changed password logs
+  that object in again. Another user still gets an object of their own. This breaks code that relied on two sessions
+  of one user through one manager.
+- `init_device()` raises `CommunicationError` when the device can't be reached; it raised a bare
+  `NotImplementedError`, which breaks code that caught that.
+- Device objects on firmware 5.1.0 and newer have the device's serial number in `sn_number`, which was empty.
+- A device on firmware 5.3.x gets an `ESP530Device`, a new class between `ESP520Device`, which now serves 5.2.x
+  alone, and `ESP540Device`. It is an `ESP520Device` by inheritance; code that compares the exact class breaks.
+- `get_firmware_updates_list()`, `is_update_available()` and `update_firmware_online()` follow the device's
+  `system/lock` by the events it sends instead of reading it five times a second, so a check for updates sends about
+  half the requests.
+- The WebSocket connection to 5.x devices is made with `websockets` (15 or newer) instead of `websocket-client`, which
+  is no longer a dependency. The methods, their arguments and the `ssl_*` arguments of `init_device()` are unchanged.
+  `device.ws` and the `ws_connection` argument of the 5.x device classes are now a
+  `PyNetioConf.ESPCore.ws_transport.Connection`, which breaks code that passes or uses a `websocket.WebSocket` there.
+  The frame-level debug lines of `websockets` are logged only when `PyNetioConf.ESPCore.ws_transport.frames` is set to
+  `DEBUG`.
+- The dependencies have minimum versions: `requests` 2.34.2 and `urllib3` 2.8.0.
+- On firmware 5.1.0 and newer the pause after each request is 30 ms instead of 35 ms, and uploads on 5.2.x and newer
+  pause 0.1 s between chunks instead of 0.3 s. Both pauses grow on Wi-Fi, over HTTPS and with a slow device
+  (`WIFI_DELAY_FACTOR`, `HTTPS_DELAY_FACTOR`, `LATENCY_DELAY_STEPS`). Connecting reads the Ethernet and Wi-Fi status,
+  two more requests.
+- `upload_mqtt_ca_certificate()`, `upload_mqtt_client_certificate()`, `upload_mqtt_client_key()`,
+  `upload_https_certificate()` and `upload_https_private_key()` raise `InvalidParameterValueError` before sending a
+  file that is empty, larger than 8192 bytes, or not PEM of its kind: certificates, or one unencrypted private key, on
+  firmware 5.1.0 and newer. They sent any file, which the device stored.
+- `import_config()` raises `InvalidParameterValueError` for a file that isn't a JSON object, or isn't a path or a file
+  object, before sending anything, on firmware 5.1.0 and newer. It raised `json.JSONDecodeError`, `TypeError` or
+  `AttributeError`, which breaks code that caught those.
+- `get_mqttflex_state()` returns `config` as a dict instead of a JSON string, on firmware 5.1.0 and newer, and raises
+  `CommunicationError` when the device returns a config that isn't JSON, which it returned as it was. This breaks code
+  that parsed the string or expected a string.
+- `set_mqttflex_state()` raises `InvalidParameterValueError` before sending a config the firmware doesn't apply or
+  handle, and `DeviceError` with the code `ConfigNotApplied` when the device doesn't store the config or stores it
+  and doesn't apply it, on firmware 5.1.0 and newer. It sent any config and returned. When the connection drops after
+  the config went out, it raises `CommunicationError` instead of sending the config again.
+- `create_rule()`, `create_pab()`, `create_watchdog()` and `create_schedule()` raise `InvalidParameterValueError`
+  before sending anything for an `enable` that isn't a bool, a name that isn't 1 to 15 bytes as UTF-8 or holds a
+  `/`, a config that isn't a dict, lacks a key the firmware needs or is over 1024 bytes as JSON, an interval without
+  `from` (0 to 86399), `to` (0 to 86400) or a bool for each day, and an empty interval list, which the firmware up to
+  5.4.0 doesn't handle, on firmware 5.1.0 and newer. `set_rule()`, `set_pab()`, `set_watchdog()` and `set_schedule()`
+  check the config and the intervals the same way. They sent any value as given. This breaks code that passes, for
+  example, `1` as `enable`.
+- The same creates return once the device lists the new element and gives it by name, at least 1 s after the device's
+  answer, and raise `CommunicationError` when it doesn't within 5 s.
+- `set_server_settings()` raises `InvalidParameterValueError` before reading or sending anything when `http_enable` or
+  `https_enable` isn't a bool, or a port isn't a whole number from 1 to 65535, on firmware 5.1.0 and newer. A port of
+  the server in use raised `NotImplementedError`, a port of the other server was sent and the device refused it, and
+  an enable that wasn't a bool chose the server by its truth. This breaks code that passes `0` or `1` as an enable.
+- `set_output()`, on every firmware, and on firmware 5.1.0 and newer `set_outputs_unified()`,
+  `set_output_schedule_state()`, `set_cloud_state()` and `set_user_privilege()` raise `InvalidParameterValueError`
+  before sending anything for a state that isn't a bool. They took any value by its truth, so `set_output(4, "off")`
+  switched the output on. This breaks code that passes `0`, `1` or a string as a state.
+- `set_system_settings()`, and with it `rename_device()` and `set_periodic_restart()`, raises
+  `InvalidParameterValueError` before reading or sending anything, on firmware 5.1.0 and newer, for a device name that
+  isn't a string of 1 to 64 characters, a `periodic_restart` or `syslog_enable` that isn't a bool, a restart period
+  that isn't a whole number of 10 to 4294967295 minutes, and a syslog server that is neither an IPv4 address nor empty.
+  They were sent as given. This breaks code that sets a restart period below 10 minutes or a host name as the syslog
+  server. The new constants are `DEVICE_NAME_MAX`, `RESTART_PERIOD_MIN` and `RESTART_PERIOD_MAX`.
+- `set_system_datetime()` raises `InvalidParameterValueError` before reading or sending anything, on firmware 5.1.0
+  and newer, for an `ntp_enabled` that isn't a bool, an NTP server that isn't a string of at most 128 characters, a
+  time that isn't a whole number from 0 to 4294967295, and a time zone the device's firmware doesn't have: the names
+  are in the new constants `TIMEZONES` and, from firmware 5.3.0, `TIMEZONES_SINCE_5_3`. They were sent as given, and
+  the device kept an unknown time zone without applying it. This breaks code that sets another time zone name.
+- `system_reset()` waits until the device has restarted and is reachable again and logs in again, up to 60 s
+  (`SYSTEM_RESET_TIMEOUT`, longer on Wi-Fi, over HTTPS and with a slow device); it returned after a fixed 5 s. It
+  raises `CommunicationError` when the device didn't restart or didn't come back. A reset on a connection the device
+  had dropped is no longer lost. The constant `DEVICE_RESET_GRACE_PERIOD` is gone, which breaks code that imports it.
 - `load_defaults()` raises `CommunicationError` when the device comes back with its old users, instead of reporting
   the defaults as loaded. It waits 25 s instead of 15 s before its first login, and keeps trying when the device
   answers that login with an error while it is still loading.
@@ -144,21 +149,25 @@ and this project uses [PEP 440](https://peps.python.org/pep-0440/) version numbe
 - `set_output_reset_delay` raises `InvalidParameterValueError` for delays outside 100 to 4294967295 ms, the range the
   web interface takes. It took any delay above 0, which breaks code that passes 1 to 99.
 - `rename_output` raises `InvalidParameterValueError` when the name isn't a string.
-- `upload_https_private_key` and `upload_https_certificate` are documented, including that the device uses a new key and
-  certificate only after a restart.
 - On firmware 5.1.x, `system_reset()` and `locate()` raise `FeatureNotSupported`. 5.1.x doesn't have the
   `system/reset` and `system/locate` topics, which came with 5.2.0, so the device answered with an error and the methods
   returned as if it had restarted or blinked. This breaks code that calls them on 5.1.x without catching
   `FeatureNotSupported`.
 - `export_config()` asks for the `nbus` group on firmware 5.4.0 and newer only, where NBUS came. On 5.2.x and 5.3.x the
   export no longer has an empty `nbus`, which breaks code that reads it there.
+- The documentation of every method, the README and the examples are revised. `upload_https_private_key()` and
+  `upload_https_certificate()` are documented, including that the device uses a new key and certificate only after a
+  restart.
+- Messages and log levels changed, which breaks code that matches them. A request on 5.x firmware that gets no reply,
+  the first one of a login included, raises `CommunicationError` with the message "No reply from <host> to the <type>
+  of <topic>" ("to the <type>" for a request without a topic) instead of "Failed to send request". The messages of
+  `InvalidSocketIndex`, which named an output a socket, of `get_json()` and `get_xml()` on firmware 5.1.0 and newer,
+  and of `get_firmware_updates_list()` and a refused login ("Cannot log in to the device") on firmware 2.x to 4.x and
+  the 5.0.x beta are reworded. A failed read of the JSON or XML API there is logged as an error instead of a critical
+  "Unable to reach host", and on firmware 5.1.x `ping()` logs at debug level instead of a warning at every call.
 
 ### Fixed
 
-- `set_nbus_device_group()` reads the outputs' groups back for up to 2 s. It raised `DeviceError` (`ConfigNotApplied`)
-  for a group change the device applies a moment after its answer.
-- `system_reset()` waits up to 60 s for the device to restart and come back. It raised `CommunicationError` when the
-  device restarted later than 5 s after the request. The constant `DEVICE_RESET_GRACE_PERIOD` is gone.
 - The waits for the restart after `set_server_settings()` and `import_config()` grow on Wi-Fi, over HTTPS and with a
   slow device, as the pauses between requests do.
 - `update_firmware()` waits until the device has restarted, up to 180 s after the upload, instead of a fixed 20 to
@@ -172,7 +181,7 @@ and this project uses [PEP 440](https://peps.python.org/pep-0440/) version numbe
 - `get_firmware_updates_list()`, `is_update_available()` and `update_firmware_online()` name an offer the device
   lists without its version or other fields, such as "lists Firmware 5.3.3 without version, releaseNoteEn". They
   said the device got no answer from the update server.
-- On firmware 5.0.x and 5.1.x, which take uploads over HTTP only, `import_config()` and `update_firmware()` raise
+- On firmware 5.1.x, which takes uploads over HTTP only, `import_config()` and `update_firmware()` raise
   `FeatureNotSupported` over HTTPS before anything is sent. The import waited 90 s for a restart that didn't come, and
   the update failed with "Cannot connect to device".
 - `get_outputs_data()` works on firmware 5.4.x, which answers with a plain list of the outputs; it raised `TypeError`.
@@ -180,8 +189,8 @@ and this project uses [PEP 440](https://peps.python.org/pep-0440/) version numbe
 - Connecting to a 5.x device whose WebSocket connection fails on every attempt keeps the last attempt's error as the
   cause, such as a refused connection or a failed TLS handshake. It was an `UnboundLocalError` about `ws`.
 - `get_rules()`, `get_pabs()`, `get_watchdogs()`, `get_schedules()`, their enabled and disabled lists,
-  `get_schedule_id()`, `get_schedule_names()` and `delete_schedule()` raise on a reply without its items, names or
-  ids instead of returning an empty list or nothing.
+  `get_schedule_id()`, `get_schedule_names()` and `delete_schedule()` raise `KeyError` on a reply without its items,
+  names or ids instead of returning an empty list or nothing.
 - Requests on one 5.x device from several threads no longer mix their replies: a request, a login and a whole file
   upload each have the connection to themselves. The keep-alive thread could read the reply of a request in flight,
   or send its ping between two chunks of an upload; it now skips a ping while the device is in a request.
@@ -189,8 +198,8 @@ and this project uses [PEP 440](https://peps.python.org/pep-0440/) version numbe
   reply arriving first raised `CommunicationError("Failed to send request")`, or was returned as the reply.
 - A request waits for its reply for the connection's timeout in all. Events arriving meanwhile each started the wait
   again.
-- `get_active_schedules()` returns the schedules with an interval that covers the device's local time on 5.x firmware,
-  from each schedule's intervals and the device's clock. It always returned an empty list there.
+- `get_active_schedules()` returns the schedules with an interval that covers the device's local time on firmware 5.1.0
+  and newer, from each schedule's intervals and the device's clock. It always returned an empty list there.
 - `get_input_data()` raises `InvalidSocketIndex` for input numbers below 1. It returned the last input for 0 and
   negative numbers.
 - `update_firmware()` works on firmware 5.1.x. It used the deprecated `/api` and failed before uploading.
@@ -202,16 +211,17 @@ and this project uses [PEP 440](https://peps.python.org/pep-0440/) version numbe
   twice. This breaks code that parses the returned string.
 - `import_config()` waits for the restart after the import and logs in again. On 5.1.x it raised `ReadTimeout` after
   600 s, on 5.2.x and newer it could raise `WebSocketTimeoutException` or return before the restart. The `sleep_time`
-  keyword is no longer used.
+  keyword is used only on firmware 2.x to 4.x and the 5.0.x beta now.
 - Uploads on 5.2.x and newer (firmware, configuration import, keys and certificates) raise `CommunicationError` naming
   the chunk when the device refuses or doesn't answer it. A refused chunk passed silently, and a missing reply raised a
   bare WebSocket error. `update_firmware()` no longer ignores a failed upload.
-- Uploads on 5.2.x and newer pause 0.1 s between chunks instead of 0.3 s.
 - Text outside ASCII is sent as UTF-8 everywhere. The configs of rules, PABs, watchdogs and MQTT-flex, the
-  configuration import on 5.1.x and the JSON API of firmware before 5.0.0 sent it as `\u` escapes, which the firmware
-  cuts off, and doesn't handle when about 150 more characters follow.
+  configuration import on 5.1.x and the JSON API of firmware 2.x to 4.x and the 5.0.x beta sent it as `\u` escapes,
+  which the firmware cuts off, and doesn't handle when about 150 more characters follow.
 - `export_config(save_file)` writes the file as UTF-8. Where the system's default encoding is another, it raised
   `UnicodeEncodeError` for text outside that encoding.
+- `set_netio_push_api_state()` raises `InvalidParameterValueError` for a `push_protocol` that isn't a string, as
+  documented, instead of `AttributeError`.
 
 ## [0.3.1] - 2026-10-15
 
@@ -351,8 +361,8 @@ and this project uses [PEP 440](https://peps.python.org/pep-0440/) version numbe
 - `NetioManager.update_device` now updates the device it was given; it used to match devices by serial number, which
   is empty for all devices, so with several devices it reconnected to the first one in the list.
 - Firmware updates on 5.1.x and newer now also work when the device was created by a subclass of `NetioManager`.
-- `system_reset` could end in a reboot loop: the reset request was sent again after the device dropped the
-  connection to reboot. A `ConnectionResetError` now also triggers a reconnect.
+- `system_reset` restarted the device again after each reconnect: it re-sent the request after the device dropped the
+  connection to restart. A `ConnectionResetError` now also triggers a reconnect.
 - On 5.x firmware, `change_password` and `change_user_password` hashed the new password with an empty public key,
   which could lock the account out. On 5.2.x–5.3.x they failed with `AttributeError` instead. Both now use the
   device's current public key.
@@ -385,8 +395,7 @@ and this project uses [PEP 440](https://peps.python.org/pep-0440/) version numbe
   retry it, since every attempt counts towards that lockout. Code that caught `KeyError` for wrong credentials has to
   catch `AuthError`.
 - On 5.x firmware, `get_user_privileges` and `change_user_password` for a user that doesn't exist raise
-  `ElementNotFound`. They used to request that user's config, which made firmware 5.4.0 restart, and failed after a
-  minute with `CommunicationError`.
+  `ElementNotFound`. They used to request that user's config and failed after a minute with `CommunicationError`.
 - On 5.x firmware, `change_password`, and `change_user_password` for the logged-in user, also change the password the
   device object logs in with, so logging in again after a dropped connection no longer fails with `AuthError`.
 - Corrected the docstrings of the user management methods: the privileges `create_user` accepts, what `get_users`
@@ -404,9 +413,8 @@ and this project uses [PEP 440](https://peps.python.org/pep-0440/) version numbe
 - On 5.x firmware, `logout` now closes the WebSocket connection and stops the keep-alive. It used to only drop the
   connection, so the device kept the session open until Python's garbage collector closed the socket, and on 5.2.x and
   newer the keep-alive logged in again on a new connection within 120 seconds. The device has room for only a few
-  sessions, and firmware 5.4.0 restarts when a new connection finds them all taken. The connections left behind by
-  failed login attempts, reconnects, device objects that failed to initialize and the exit of the program are closed as
-  well.
+  sessions. The connections left behind by failed login attempts, reconnects, device objects that failed to initialize
+  and the exit of the program are closed as well.
 - On 5.x firmware, `get_output_state(output_id)` raises `InvalidSocketIndex` for an output the device doesn't have. It
   took the output at that position in the list without checking the id, so 0 returned the state of the last output and
   an id above the number of outputs raised `IndexError`. Code that caught `IndexError` has to catch

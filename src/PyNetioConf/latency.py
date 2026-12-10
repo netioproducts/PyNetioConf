@@ -1,9 +1,15 @@
+"""
+Response times of a device's requests. Above a threshold the smoothed time lengthens the pause after each request.
+"""
+
 import threading
 
 
 class LatencyStats:
     """
-    Response times of a device's requests, smoothed the way TCP times its round trips (RFC 6298).
+    Response times of a device's requests, smoothed the way TCP times its round trips (RFC 6298). smoothed, deviation,
+    last and maximum are in seconds, None before the first sample; samples counts the replies, timeouts the requests
+    that got none in time.
     """
 
     # RFC 6298's gains for the smoothed time and its deviation
@@ -38,6 +44,7 @@ class LatencyStats:
             self.timeouts += 1
 
     def summary(self) -> str:
+        """Sums the statistics up in one line for the log, the times in milliseconds."""
         with self._lock:
             if self.smoothed is None or self.deviation is None or self.maximum is None:
                 return f"no samples, {self.timeouts} timeouts"

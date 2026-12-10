@@ -1,5 +1,6 @@
 """
-The implementation of the NETIODevice class for ESP firmware based devices.
+ESPDevice, the base of the device classes for firmware 2.x to 4.x (and the deprecated 5.0.x class), over the device's
+HTTP JSON API.
 """
 
 import atexit
@@ -48,7 +49,8 @@ from . import esp_api
 
 class ESPDevice(NETIODevice):
     """
-    A base class for ESPDevices based on the 3.x.x firmware.
+    Controls a device over its HTTP JSON API, as the base of the device classes for firmware 2.x to 4.x (and the
+    deprecated 5.0.x class).
     """
 
     def __init__(
@@ -97,7 +99,7 @@ class ESPDevice(NETIODevice):
             self.session_id = response.json()["data"]["sessionId"]
             self.logger.debug(f"Logged in to device {self.host} with session ID {self.session_id}")
         else:
-            raise CommunicationError("Cannot login to device")
+            raise CommunicationError("Cannot log in to the device")
         # change_password and later logins use the credentials of the last login
         user_changed = username != self.username
         self.username = username
@@ -117,12 +119,13 @@ class ESPDevice(NETIODevice):
     def ping(self) -> bool:
         response = esp_api.send_request(self, "ping", {})
         status = "OK" if response.status_code == 200 else response.json()
-        self.logger.debug(f"Pinging device {self.host}, response: {status}. This should be empty if ok.")
+        self.logger.debug(f"Pinging device {self.host}, response: {status}")
         if response.status_code == 200:
             return True
         return False
 
     def _keep_alive(self) -> None:
+        """Schedules the next keep-alive in 120 s and pings the device."""
         self.logger.debug(f"Sending keep-alive to device {self.host}")
         self._ka_thread = threading.Timer(120, self._keep_alive)
         self._ka_thread.daemon = True
@@ -151,8 +154,8 @@ class ESPDevice(NETIODevice):
 
     # endregion
 
-    # region Sockets
-    # region Socket Control
+    # region Outputs
+    # region Output Control
 
     def get_output_state(self, output_id: int) -> bool:
         self._check_socket_index(output_id)
@@ -266,7 +269,7 @@ class ESPDevice(NETIODevice):
 
     # endregion
 
-    # region Socket Information
+    # region Output Information
 
     def get_output_data(self, output_id: int) -> dict[str, Any]:
         self._check_socket_index(output_id)
@@ -275,13 +278,13 @@ class ESPDevice(NETIODevice):
 
     def get_outputs_data(self) -> list[dict[str, Any]]:
         output_data = esp_api.send_request(self, "getOutputDetailList").json()["data"]
-        self.logger.debug(f"Received output list form device {self.host}: {output_data}")
+        self.logger.debug(f"Received output list from device {self.host}: {output_data}")
         return output_data
 
     def get_output_states(self) -> list[tuple[int, bool]]:
         outputs = self.get_outputs_data()
         value_list = [(output["outputId"], output["on"]) for output in outputs]
-        self.logger.debug(f"Received socket states from device {self.host}: {value_list}")
+        self.logger.debug(f"Received output states from device {self.host}: {value_list}")
         return value_list
 
     # endregion
@@ -304,9 +307,11 @@ class ESPDevice(NETIODevice):
         request_data = {"ssid": ssid, "password": password}
         response = esp_api.send_request(self, "setWifiSettings", request_data)
         if response.status_code == 200:
-            self.logger.debug(f"Successfully connected to {ssid} on device {self.host}")
+            self.logger.debug(f"Device {self.host} accepted the Wi-Fi settings for {ssid}")
         else:
-            self.logger.warning(f"Unable to connect to {ssid} on device {self.host}")
+            self.logger.warning(
+                f"Device {self.host} answered the Wi-Fi settings for {ssid} with HTTP status {response.status_code}"
+            )
 
     def set_wifi_static_address(
         self,
@@ -404,7 +409,7 @@ class ESPDevice(NETIODevice):
         try:
             _ = esp_api.send_request(self, "startUpgrade", close=True)
         except CommunicationError:
-            self.logger.warn(
+            self.logger.warning(
                 f"Device {self.host} couldn't verify firmware update process beginning, this should be harmless if "
                 "the device connects, waiting for connection."
             )
@@ -447,7 +452,6 @@ class ESPDevice(NETIODevice):
         esp_api.send_request(self, action)
 
     def reset_output_consumption_counter(self, output_id: int) -> None:
-        # TODO: Implement reset_output_consumption_counter for legacy ESP devices
         raise NotImplementedError("reset_output_consumption_counter is not implemented for legacy ESP devices")
 
     def reset_global_consumption_counter(self) -> None:
@@ -466,7 +470,7 @@ class ESPDevice(NETIODevice):
         syslog_port: int | None = None,
     ) -> None:
         if syslog_enable is not None or syslog_server is not None or syslog_port is not None:
-            raise NotImplementedError("Syslog settings are not implemented for firmware older than 5.0.0")
+            raise NotImplementedError("Syslog settings are not implemented for firmware older than 5.1.0")
         device_system_info = esp_api.send_request(self, "getSystemInfo")
         info_json_data = device_system_info.json()["data"]
         device_name = device_name if device_name is not None else info_json_data["deviceName"]
@@ -559,7 +563,7 @@ class ESPDevice(NETIODevice):
     def create_user(self, username: str, password: str, privileges: list[str] | None = None) -> None:
         if "can_alter_users" not in self.user_permissions:
             raise PermissionError("You don't have permission to manage users on this device.")
-        possible_priviledges = (
+        possible_privileges = (
             "can_login",
             "can_alter_users",
             "can_alter_settings",
@@ -573,8 +577,8 @@ class ESPDevice(NETIODevice):
         if privileges is None:
             privileges = ["can_login"]
         for privilege in privileges:
-            if privilege not in possible_priviledges:
-                raise ValueError(f"List of priviledges contains an invalid value: {privileges}")
+            if privilege not in possible_privileges:
+                raise ValueError(f"List of privileges contains an invalid value: {privileges}")
         action = "addUser"
         request_data = {
             "username": username,
@@ -585,10 +589,10 @@ class ESPDevice(NETIODevice):
         esp_api.send_request(self, action, request_data)
 
     def remove_user(self, username: str) -> None:
-        requst_data = {"username": username}
+        request_data = {"username": username}
         action = "deleteUser"
         self.logger.debug(f"Removing user {username} on device {self.host}")
-        esp_api.send_request(self, action, requst_data)
+        esp_api.send_request(self, action, request_data)
 
     def set_user_privileges(self, username: str, privileges: list[str]) -> None:
         raise NotImplementedError("set_user_privileges is not implemented for legacy ESP devices")
@@ -596,7 +600,7 @@ class ESPDevice(NETIODevice):
     def set_user_privilege(self, username: str, privilege: str, state: bool) -> None:
         raise NotImplementedError("set_user_privilege is not implemented for legacy ESP devices")
 
-        # endregion
+    # endregion
 
     # region Protocols
 
@@ -727,7 +731,6 @@ class ESPDevice(NETIODevice):
         write_auth: tuple[str, str] | None = None,
     ) -> None:
         self._require_arguments("set_json_api_state", protocol_enabled=protocol_enabled)
-        # TODO: Make the parameters optional, so only a specific setting can be changed.
         current_config = self.get_json_api_state()
 
         if read_enable is None:
@@ -782,7 +785,7 @@ class ESPDevice(NETIODevice):
                 return response.json()
             raise requests.ConnectionError
         except (requests.ConnectionError, requests.ReadTimeout) as e:
-            self.logger.critical(f"Unable to reach host {self.host}")
+            self.logger.error(f"Couldn't read netio.json from device {self.host}")
             raise e
 
     # endregion
@@ -893,6 +896,11 @@ class ESPDevice(NETIODevice):
         priv_protocol: str | None = None,
         priv_key: str | None = None,
     ) -> None:
+        """
+        Sends the SNMP settings of version "v1,2c" or "v3"; a setting not given, or given empty, keeps the device's
+        value. v3 sends one user with access rw, built from the first of the device's snmpV3Users. Raises
+        InvalidParameterValueError for another version.
+        """
         action = "setProtocol"
         current_state = self.get_snmp_api_state()
         if version == "v1,2c":
@@ -1007,7 +1015,6 @@ class ESPDevice(NETIODevice):
         )
         # Only narrows the types, _require_arguments() above raised if either is None
         assert read_auth is not None and write_auth is not None
-        # TODO: Make the parameters optional, so only a specific setting can be changed.
         request_data = {
             "enable": protocol_enabled,
             "read": {
@@ -1043,7 +1050,7 @@ class ESPDevice(NETIODevice):
             if response.status_code == 200:
                 self.logger.debug(f"Received XML information from device {self.host}: {response.content}")
                 return ET.fromstring(response.content)
-            self.logger.critical(f"Unable to reach host {self.host}")
+            self.logger.error(f"Device {self.host} answered netio.xml with HTTP status {response.status_code}")
             raise CommunicationError(f"Return code: {response.status_code}")
         except requests.ConnectionError as e:
             raise e
@@ -1139,9 +1146,9 @@ class ESPDevice(NETIODevice):
         return schedule_list
 
     def get_schedule_by_name(self, schedule_name: str) -> dict[str, Any]:
-        scheduels = self.get_schedules()
-        self.logger.debug(f"Filtering for schedule {schedule_name} on  device {self.host}")
-        for schedule in scheduels:
+        schedules = self.get_schedules()
+        self.logger.debug(f"Filtering for schedule {schedule_name} on device {self.host}")
+        for schedule in schedules:
             if schedule["name"] == schedule_name:
                 return schedule
         self.logger.info(f"Unable to find schedule {schedule_name} on device {self.host}")
@@ -1260,27 +1267,30 @@ class ESPDevice(NETIODevice):
 
     # region Private Functions
     def _check_socket_index(self, socket_index: int) -> None:
+        """Raises InvalidSocketIndex unless socket_index is from 1 to output_count."""
         if socket_index < 1 or socket_index > self.output_count:
             raise InvalidSocketIndex(
-                f"You tried to access socket with id {socket_index}, the device supports <1;{self.output_count}>."
+                f"You tried to access output with id {socket_index}, the device supports <1;{self.output_count}>."
             )
 
     def _require_arguments(self, method_name: str, **arguments: Any) -> None:
-        # Pre-5.0.0 can't keep these values from the device, so they stay required.
+        """Raises InvalidParameterValueError naming the arguments that are None."""
+        # Firmware older than 5.1.0 can't keep these values from the device, so they stay required.
         missing = [name for name, value in arguments.items() if value is None]
         if missing:
             raise InvalidParameterValueError(
-                f"{method_name} requires {', '.join(missing)} on firmware older than 5.0.0"
+                f"{method_name} requires {', '.join(missing)} on firmware older than 5.1.0"
             )
 
     def _cleanup(self) -> None:
+        """Stops the keep-alive thread and logs out, at exit."""
         try:
             if self._ka_thread:
                 self._ka_thread.cancel()
                 self._ka_thread.join()
                 self.logger.debug("Disabled keep-alive thread.")
         except AttributeError:
-            pass  # No need to clean up a non existant thread
+            pass  # No keep-alive thread to stop
         if self.session_id != "" or self.session_id != "TODO AUTH":
             self.logout()
 
@@ -1509,7 +1519,7 @@ class ESPDevice(NETIODevice):
     @override
     def get_firmware_updates_list(self) -> list[dict[str, Any]]:
         raise FeatureNotSupported(
-            "get_firmware_updates_list is only available for devices 5.x.x and up, please update your device."
+            "Checking for firmware updates is only supported on firmware 5.1.0 and newer, please update your device."
         )
 
     @override

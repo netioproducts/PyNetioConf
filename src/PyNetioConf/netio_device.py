@@ -51,13 +51,20 @@ if TYPE_CHECKING:
 
 class NETIODevice(ABC):
     """
-    A base class for Netio devices using the ESP platform.
+    A NETIO device: NetioManager.init_device() returns an object of the class for the device's firmware, and this
+    class documents every method.
 
-    When making changes to class init or structure the following needs to be updated in accordance:
-        2.x.x-4.x.x share init class due to API similarities
-        5.beta has own init (deprecated in PyNetioConf 0.2+)
-        5.0.0 has it's own init
-        5.2.0 has it's own init
+    The methods are also in groups: device.outputs.set(1, True) calls set_output(1, True). The library is made for the
+    WebSocket API of firmware 5.1.x and newer. On firmware 2.x to 4.x, methods the library doesn't implement raise
+    NotImplementedError and those the firmware lacks FeatureNotSupported, and a setter may need arguments that 5.x
+    keeps as the device has them when they are None.
+
+    On 5.x a request the device answers with an error raises DeviceError, and one the logged-in user lacks the
+    privilege for raises UnauthorizedError, a PermissionError. On firmware 2.x to 4.x an error reply raises
+    CommunicationError, and a missing privilege PermissionError.
+
+    ESP500Device, ESP520Device and ESP540Device set up their attributes in their own __init__ without calling this
+    one: an attribute added here goes into theirs as well.
     """
 
     # Every device class sets it in its __init__
@@ -116,8 +123,7 @@ class NETIODevice(ABC):
 
             disable_warnings(category=InsecureRequestWarning)
 
-        # Keep an instace of NetioManager for updating device classes during
-        # firmware updates.
+        # Creates the device object of the new firmware's class after a firmware update
         self.netio_manager = netio_manager
 
     # region Groups
@@ -169,12 +175,15 @@ class NETIODevice(ABC):
 
     @cached_property
     def network(self) -> Network:
-        """Ethernet, Wi-Fi, the device's servers and the HTTPS certificate."""
+        """Ethernet, Wi-Fi, the web server and its HTTPS key and certificate."""
         return Network(self)
 
     @cached_property
     def system(self) -> System:
-        """The device itself: versions, settings, time, restart, configuration files and the log."""
+        """
+        The device itself: versions and information, settings, clock, uptime, locating, restart and defaults,
+        configuration files, system lock, notifications and log.
+        """
         return System(self)
 
     @cached_property
@@ -184,7 +193,7 @@ class NETIODevice(ABC):
 
     @cached_property
     def protocols(self) -> Protocols:
-        """The M2M protocols, each under its own name."""
+        """The M2M protocols and NETIO Cloud, each under its own name."""
         return Protocols(self)
 
     # endregion
@@ -193,40 +202,60 @@ class NETIODevice(ABC):
     @abstractmethod
     def login(self, username: str, password: str, logout: bool = False) -> str:
         """
-        Login to the device, generating a session ID to be used for the requests across the session.
+        Logs in to the device.
 
-        After a successful login the device object keeps username and password, which change_password() and the
-        logins after a dropped connection use. When the user is a different one than before, user_permissions is
-        read again for the new user.
+        After a successful login the device object keeps username and password, which users.change_own_password()
+        and the logins after a dropped connection use. When the user is a different one than before, user_permissions
+        is read again for the new user.
 
         Parameters
         ----------
-        username: str
-        password: str
-        logout: bool
-            Log out of the current session before logging into a new one.
+        username : str
+            The user to log in as.
+        password : str
+            The user's password.
+        logout : bool
+            Whether to log out of the current session first.
+
         Returns
         -------
-            Session ID of the new session.
+        str
+            The session ID on firmware 2.x to 4.x. Firmware 5.x has no session ID, the WebSocket connection is the
+            session, and the string returned there carries no meaning.
+
+        Raises
+        ------
+        AuthError
+            The device refused the username or password (5.x). The login isn't tried again: repeated failures make
+            the device refuse every login for a while.
+        CommunicationError
+            No login succeeded, on 5.x after 3 attempts. On firmware 2.x to 4.x also a refused login.
         """
         pass
 
     @abstractmethod
     def logout(self) -> None:
         """
-        Log out of the device, ending the session. On 5.x firmware this closes the WebSocket connection, so the device
-        frees the session at once, and stops the keep-alive. A request sent after logging out logs in again.
+        Logs out of the device, ending the session. On 5.x firmware this closes the WebSocket connection, so the
+        device frees the session at once, and stops the keep-alive. A request sent after logging out logs in again.
         """
         pass
 
     @abstractmethod
     def ping(self) -> bool:
         """
-        Ping the device to see if it is accessible.
+        Checks that the device answers. On firmware 5.1.x it returns True without asking the device.
 
         Returns
         -------
-            True if the device is online, False if not.
+        bool
+            True when the device answers. On firmware 2.x to 4.x, False for a reply other than 200 without an error
+            in it.
+
+        Raises
+        ------
+        CommunicationError
+            The device doesn't answer, or on firmware 2.x to 4.x answers with an error.
         """
         pass
 
@@ -236,86 +265,101 @@ class NETIODevice(ABC):
     @abstractmethod
     def get_version(self) -> str:
         """
-        Get the version information of the device.
+        Gets the firmware version, such as "5.3.3".
 
         Returns
         -------
-            The device version as string.
+        str
+            The version number without the build details of system.get_version_detailed().
         """
         pass
 
     @abstractmethod
     def get_version_detailed(self) -> str:
         """
-        Get the detailed version information of the device.
+        Gets the firmware version with its build details.
 
         Returns
         -------
-            JSON of the recived data.
+        str
+            On 5.x the device's fwVersion, such as "5.3.3 - 1.55(1.55) - 0  4k". On firmware 2.x to 4.x the
+            version data as a dict.
         """
         pass
 
     @abstractmethod
     def get_features(self) -> dict[str, Any]:
         """
-        Get the features of the device.
+        Gets the device's features. On 5.x it is the same as system.get_info().
 
         Returns
         -------
-            JSON of the recived data.
+        dict[str, Any]
+            On 5.x the device's information, such as outputCount, inputCount, wifiSupport and ethSupport.
         """
         pass
 
     # endregion
 
-    # region Sockets
-    # region Socket Control
+    # region Outputs
+    # region Output Control
     @abstractmethod
     def get_output_state(self, output_id: int) -> bool:
         """
-        Get the output state of the device.
+        Gets whether an output is on.
+
         Parameters
         ----------
         output_id : int
-            The id of the output.
+            The number of the output.
 
         Returns
         -------
-            A boolean indicating if the output is on.
+        bool
+            True when the output is on.
 
         Raises
         ------
         InvalidSocketIndex
-            The device has no output with this id.
+            The device has no output with this number.
         """
         pass
 
     @abstractmethod
     def set_output(self, output_id: int, state: bool) -> None:
         """
-        Set a state of an output given its ID and the desired state.
+        Switches an output on or off.
 
         Parameters
         ----------
-        output_id: int
+        output_id : int
             The number of the output.
-        state: bool
-            The state you want to put the device into.
-        Returns
-        -------
-            Dict object of the api request's response.
+        state : bool
+            True switches the output on, False off.
+
+        Raises
+        ------
+        InvalidParameterValueError
+            The state isn't a bool.
+        InvalidSocketIndex
+            The device has no output with this number.
         """
         pass
 
     @abstractmethod
     def set_outputs_unified(self, state: bool) -> None:
         """
-        Set all outputs to the same state, on an NBUS master its clients' outputs too.
+        Switches all outputs on or off, on an NBUS master its clients' outputs too.
 
         Parameters
         ----------
-        state: bool
-            The state you want to put the device into.
+        state : bool
+            True switches the outputs on, False off.
+
+        Raises
+        ------
+        InvalidParameterValueError
+            The state isn't a bool.
         """
         pass
 
@@ -323,20 +367,23 @@ class NETIODevice(ABC):
     def set_output_action(self, output_id: int, action: OutputAction) -> None:
         """
         Controls an output: switches it on or off, toggles it, or switches it for its reset delay (short on, short off).
-        set_output, reset_output, short_on_output and toggle_output do the same for one action each.
+        outputs.set(), outputs.reset(), outputs.short_on() and outputs.toggle() do the same for one action each.
 
         Parameters
         ----------
-        output_id: int
+        output_id : int
             The number of the output.
-        action: OutputAction
-            What to do, OutputAction.ON, OFF, SHORT_ON, SHORT_OFF or TOGGLE. The short actions last the output's reset
-            delay (resetDelay in get_output_data(), set with set_output_reset_delay()).
+        action : OutputAction
+            What to do, OutputAction.ON, OFF, SHORT_ON, SHORT_OFF or TOGGLE; the value as a string, such as "son",
+            works as well. The short actions last the output's reset delay (resetDelay in outputs.get_data(), set with
+            outputs.set_reset_delay()).
 
         Raises
         ------
         InvalidParameterValueError
-            The action isn't an OutputAction.
+            The action isn't one of OutputAction.
+        InvalidSocketIndex
+            The device has no output with this number.
         """
         pass
 
@@ -347,8 +394,13 @@ class NETIODevice(ABC):
 
         Parameters
         ----------
-        output_id: int
+        output_id : int
             The number of the output.
+
+        Raises
+        ------
+        InvalidSocketIndex
+            The device has no output with this number.
         """
         pass
 
@@ -359,8 +411,13 @@ class NETIODevice(ABC):
 
         Parameters
         ----------
-        output_id: int
+        output_id : int
             The number of the output.
+
+        Raises
+        ------
+        InvalidSocketIndex
+            The device has no output with this number.
         """
         pass
 
@@ -371,113 +428,132 @@ class NETIODevice(ABC):
 
         Parameters
         ----------
-        output_id: int
+        output_id : int
             The number of the output.
+
+        Raises
+        ------
+        InvalidSocketIndex
+            The device has no output with this number.
         """
         pass
 
     @abstractmethod
     def set_output_reset_delay(self, output_id: int, reset_delay: int) -> None:
         """
-        Sets how long reset_output and short_on_output keep the output switched (resetDelay in get_output_data()).
+        Sets how long outputs.reset() and outputs.short_on() keep the output switched (resetDelay in
+        outputs.get_data()).
 
         Parameters
         ----------
-        output_id: int
+        output_id : int
             The number of the output.
-        reset_delay: int
-            The delay in milliseconds, 100 to 4294967295.
+        reset_delay : int
+            The delay in milliseconds, 100 to 4294967295. Firmware 5.x stores a delay above 2147483647 as 2147483647.
 
         Raises
         ------
         InvalidParameterValueError
             The delay isn't a whole number in that range.
+        InvalidSocketIndex
+            The device has no output with this number.
         """
         pass
 
     @abstractmethod
     def set_output_power_up_state(self, output_id: int, state: OutputPowerUpState) -> None:
         """
-        Sets the state the output takes when the device powers up after a power loss (default in get_output_data()). A
-        restart of the device keeps the outputs as they are.
+        Sets the state the output takes when the device powers up after a power loss (default in outputs.get_data()).
+        A restart of the device keeps the outputs as they are.
 
         Parameters
         ----------
-        output_id: int
+        output_id : int
             The number of the output.
-        state: OutputPowerUpState
-            OutputPowerUpState.ON, OFF or LAST, the state before the power loss.
+        state : OutputPowerUpState
+            OutputPowerUpState.ON, OFF or LAST, the state before the power loss; the value as a string, such as
+            "last", works as well.
 
         Raises
         ------
         InvalidParameterValueError
-            The state isn't an OutputPowerUpState.
+            The state isn't one of OutputPowerUpState.
+        InvalidSocketIndex
+            The device has no output with this number.
         """
         pass
 
     @abstractmethod
     def set_output_power_up_interval(self, output_id: int, power_up_interval: int) -> None:
         """
-        Sets the output's power-up interval (powerUpInterval in get_output_data(), "Output PowerUp interval" on the web
-        interface).
+        Sets the output's power-up interval (powerUpInterval in outputs.get_data(), "Output PowerUp interval" on the
+        web interface).
 
         Parameters
         ----------
-        output_id: int
+        output_id : int
             The number of the output.
-        power_up_interval: int
-            The interval in milliseconds, 0 to 4294967295.
+        power_up_interval : int
+            The interval in milliseconds, 0 to 4294967295. Firmware 5.x stores an interval above 2147483647 as
+            2147483647.
 
         Raises
         ------
         InvalidParameterValueError
             The interval isn't a whole number in that range.
+        InvalidSocketIndex
+            The device has no output with this number.
         """
         pass
 
     @abstractmethod
     def rename_output(self, output_id: int, output_name: str) -> None:
         """
-        Rename the output given its ID.
+        Renames an output.
 
         Parameters
         ----------
-        output_id: int
+        output_id : int
             The number of the output.
-        output_name
-            The desired name of the output.
+        output_name : str
+            The output's new name.
 
         Raises
         ------
         InvalidParameterValueError
-            The name isn't a string.
+            The name isn't a string (5.x).
+        CommunicationError
+            The device returned no configuration for the output, as for an output it doesn't have (5.x). Firmware 2.x
+            to 4.x raise InvalidSocketIndex for that.
         """
         pass
 
     @abstractmethod
     def set_output_schedule(self, output_id: int, schedule_id: int, enabled: bool | None = None) -> None:
         """
-        Activate or deactivate a specific schedule on a given output provided the schedule's ID.
+        Sets the schedule an output follows, by the schedule's id, and whether it follows it.
 
         Parameters
         ----------
-        output_id: int
+        output_id : int
             The number of the output.
-        schedule_id: int
-            The ID of the schedule.
-        enabled: bool | None
-            Whether the schedule should be enabled. If None, keeps the current state on the device.
+        schedule_id : int
+            The id of the schedule, 0 for none.
+        enabled : bool | None
+            Whether the output follows the schedule. None keeps the state the device has.
 
-        Returns
-        -------
-            None
+        Raises
+        ------
+        CommunicationError
+            The device returned no configuration for the output, as for an output it doesn't have (5.x). Firmware 2.x
+            to 4.x raise InvalidSocketIndex for that.
         """
         pass
 
     @abstractmethod
     def get_output_schedule(self, output_id: int) -> dict[str, Any]:
         """
-        Gets the schedule id and its state based on the output ID.
+        Gets the schedule an output follows and whether it follows it.
 
         Parameters
         ----------
@@ -486,14 +562,15 @@ class NETIODevice(ABC):
 
         Returns
         -------
-            The schedule id, and it's state in {"id": x, "on": True/False} format.
+        dict[str, Any]
+            {"id": <schedule id, 0 for none>, "on": <bool>}.
         """
         pass
 
     @abstractmethod
     def get_output_schedule_id(self, output_id: int) -> int:
         """
-        Gets the ID of the schedule currently set on the output given its ID.
+        Gets the id of the schedule an output follows.
 
         Parameters
         ----------
@@ -502,32 +579,37 @@ class NETIODevice(ABC):
 
         Returns
         -------
-            An integer representing the schedule ID.
+        int
+            The schedule's id, 0 for none.
         """
         pass
 
     @abstractmethod
     def set_output_schedule_state(self, output_id: int, schedule_enabled: bool) -> None:
         """
-        Enables or disables the currently set schedule on an output.
+        Sets whether an output follows its schedule.
 
         Parameters
         ----------
         output_id : int
             The number of the output.
         schedule_enabled : bool
-            Whether the schedule should be enabled.
+            Whether the output follows the schedule.
 
-        Returns
-        -------
+        Raises
+        ------
+        InvalidParameterValueError
+            schedule_enabled isn't a bool (5.x).
+        CommunicationError
+            The device returned no configuration for the output, as for an output it doesn't have (5.x). Firmware 2.x
+            to 4.x raise InvalidSocketIndex for that.
         """
         pass
 
     @abstractmethod
     def set_output_schedule_by_name(self, output_id: int, schedule_name: str, enabled: bool | None = None) -> None:
         """
-        Activate or deactivate a specific schedule on a given output provided the schedule's name. If the schedule
-        with such name isn't available raises ElementNotFound.
+        Sets the schedule an output follows, by the schedule's name, and whether it follows it.
 
         Parameters
         ----------
@@ -536,72 +618,87 @@ class NETIODevice(ABC):
         schedule_name : str
             The name of the schedule.
         enabled : bool | None
-            Whether the schedule should be enabled. If None, keeps the current state on the device.
+            Whether the output follows the schedule. None keeps the state the device has.
 
-        Returns
-        -------
+        Raises
+        ------
+        ElementNotFound
+            The device has no schedule with this name.
+        CommunicationError
+            The device returned no configuration for the output, as for an output it doesn't have (5.x). Firmware 2.x
+            to 4.x raise InvalidSocketIndex for that.
         """
         pass
 
     # endregion
 
-    # region Socket Information
+    # region Output Information
 
     @abstractmethod
     def get_output_data(self, output_id: int) -> dict[str, Any]:
         """
-        Produces all relevant information about the output given its ID.
+        Gets an output's configuration. Its state and measurements are in outputs.get_all_data().
 
         Parameters
         ----------
-        output_id: int
-            The id of the output.
+        output_id : int
+            The number of the output.
 
         Returns
         -------
-            Dict of all the available output information and their current values.
+        dict[str, Any]
+            On 5.x name, default (the power-up state), resetDelay, powerUpInterval, scheduleId and isScheduleActive,
+            on 5.4.0 and newer groupId as well; {} for an output the device doesn't have.
         """
         pass
 
     @abstractmethod
     def get_outputs_data(self) -> list[dict[str, Any]]:
         """
-        Produces a list of all the outputs on the device and relevant information about it. The information might
-        differ between device types.
+        Gets the state and measurements of every output, on an NBUS master its clients' outputs too.
 
         Returns
         -------
-        List containing a list of all the outputs on the device and any relevant information the device keeps
-        about these outputs.
+        list[dict[str, Any]]
+            On 5.x one dict per output: id, state ("on" or "off"), isScheduleActive and measure, the output's
+            measurements. What the measurements are depends on the device model.
+
+        Raises
+        ------
+        CommunicationError
+            On 5.4.0 and newer, the reply lacks an output the device lists.
         """
         pass
 
     @abstractmethod
     def get_output_states(self) -> list[tuple[int, bool]]:
         """
-        Generates a list of the socket states currently on the device.
+        Gets whether each output is on.
 
         Returns
         -------
-            A list containing the on/off values for all the available socket ids.
+        list[tuple[int, bool]]
+            (output number, True when on) for every output.
         """
         pass
 
     # endregion
 
     # region Output Groups
-    # Firmware 5.4.0 and newer. Experimental until 5.4.0 is released: the methods may change or go with it.
+    # Firmware 5.4.0 and newer. Experimental until 5.4.0 is released: the methods may change or go with it, and the
+    # first call of each warns with experimental.ExperimentalWarning.
 
     @abstractmethod
     def get_output_groups(self) -> list[dict[str, Any]]:
         """
-        Lists the output groups. The device has OUTPUT_GROUP_COUNT groups, 1 to OUTPUT_GROUP_COUNT; nothing creates or
-        deletes one. Experimental: output groups came with firmware 5.4.0, which isn't released yet.
+        Lists the output groups. The device has OUTPUT_GROUP_COUNT (4) groups, 1 to 4; nothing creates or deletes
+        one. Experimental: output groups came with firmware 5.4.0, which isn't released yet.
 
         Returns
         -------
-        One dict per group: id, name, outputs, a list of {"id": <output id>, "powerUpInterval": <milliseconds>}, and
-        the group's schedule as scheduleId (0 for none), scheduleName and scheduleOn.
+        list[dict[str, Any]]
+            One dict per group: id, name, outputs, a list of {"id": <output id>, "powerUpInterval": <milliseconds>},
+            and the group's schedule as scheduleId (0 for none), scheduleName and scheduleOn.
 
         Raises
         ------
@@ -618,14 +715,15 @@ class NETIODevice(ABC):
 
         Parameters
         ----------
-        group_id: int
-            The group, 1 to OUTPUT_GROUP_COUNT.
+        group_id : int
+            The group, 1 to OUTPUT_GROUP_COUNT (4).
 
         Returns
         -------
-        name, powerUpState (on, off or last), resetDelay (how long the group's short actions last, in milliseconds),
-        outputs, a list of {"id": <output id>, "powerUpInterval": <milliseconds>}, and the group's schedule as
-        scheduleId (0 for none) and isScheduleActive.
+        dict[str, Any]
+            name, powerUpState (on, off or last), resetDelay (how long the group's short actions last, in
+            milliseconds), outputs, a list of {"id": <output id>, "powerUpInterval": <milliseconds>}, and the group's
+            schedule as scheduleId (0 for none) and isScheduleActive.
 
         Raises
         ------
@@ -633,6 +731,8 @@ class NETIODevice(ABC):
             The group id is outside 1 to OUTPUT_GROUP_COUNT.
         FeatureNotSupported
             The firmware is older than 5.4.0.
+        CommunicationError
+            The device returned no settings for the group.
         """
         pass
 
@@ -651,25 +751,28 @@ class NETIODevice(ABC):
 
         Parameters
         ----------
-        group_id: int
-            The group, 1 to OUTPUT_GROUP_COUNT.
-        name: str | None
+        group_id : int
+            The group, 1 to OUTPUT_GROUP_COUNT (4).
+        name : str | None
             The group's name.
-        power_up_state: OutputPowerUpState | None
-            OutputPowerUpState.ON, OFF or LAST. Separate from the outputs' own power-up states.
-        reset_delay: int | None
-            How long the group's short actions last, in milliseconds, OUTPUT_RESET_DELAY_MIN to OUTPUT_DELAY_MAX.
-            Separate from the outputs' own reset delays.
-        outputs: dict[int, int] | None
-            Outputs to put into the group, each with its power-up interval in milliseconds, 0 to OUTPUT_DELAY_MAX.
-            Each moves in from the group it was in and gets that interval (powerUpInterval in get_output_data()).
-            Outputs left out stay in the group; an output leaves with set_output_group_id(output_id, 0).
+        power_up_state : OutputPowerUpState | None
+            OutputPowerUpState.ON, OFF or LAST, or the value as a string. Separate from the outputs' own power-up
+            states.
+        reset_delay : int | None
+            How long the group's short actions last, in milliseconds, 100 to 4294967295; the firmware stores a delay
+            above 2147483647 as 2147483647. Separate from the outputs' own reset delays.
+        outputs : dict[int, int] | None
+            Outputs to put into the group, each with its power-up interval in milliseconds, 0 to 4294967295; the
+            firmware stores an interval above 2147483647 as 2147483647. Each moves in from the group it was in and
+            gets that interval (powerUpInterval in outputs.get_data()). Outputs left out stay in the group; an output
+            leaves with outputs.set_group_id(output_id, 0).
 
         Raises
         ------
         InvalidParameterValueError
-            The group id is outside 1 to OUTPUT_GROUP_COUNT, the name isn't a string, the state isn't an
-            OutputPowerUpState, or the reset delay or an interval isn't a whole number in range.
+            The group id is outside 1 to OUTPUT_GROUP_COUNT, the name isn't a string, the state isn't one of
+            OutputPowerUpState, the reset delay or an interval isn't a whole number in range, or outputs isn't a dict
+            of whole numbers.
         InvalidSocketIndex
             An output id the device doesn't have.
         FeatureNotSupported
@@ -680,20 +783,22 @@ class NETIODevice(ABC):
     @abstractmethod
     def set_output_group_id(self, output_id: int, group_id: int) -> None:
         """
-        Puts an output into a group, or takes it out of every group with 0 (groupId in get_output_data()). Its
+        Puts an output into a group, or takes it out of every group with 0 (groupId in outputs.get_data()). Its
         power-up interval stays. Experimental: output groups came with firmware 5.4.0, which isn't released yet.
 
         Parameters
         ----------
-        output_id: int
+        output_id : int
             The number of the output.
-        group_id: int
-            The group, 1 to OUTPUT_GROUP_COUNT, or 0 for no group.
+        group_id : int
+            The group, 1 to OUTPUT_GROUP_COUNT (4), or 0 for no group.
 
         Raises
         ------
         InvalidParameterValueError
             The group id is outside 0 to OUTPUT_GROUP_COUNT.
+        InvalidSocketIndex
+            The device has no output with this number.
         FeatureNotSupported
             The firmware is older than 5.4.0.
         """
@@ -710,10 +815,10 @@ class NETIODevice(ABC):
 
         Parameters
         ----------
-        group_id: int
-            The group, 1 to OUTPUT_GROUP_COUNT.
-        action: OutputAction
-            OutputAction.ON, OFF, SHORT_ON or SHORT_OFF.
+        group_id : int
+            The group, 1 to OUTPUT_GROUP_COUNT (4).
+        action : OutputAction
+            OutputAction.ON, OFF, SHORT_ON or SHORT_OFF, or the value as a string.
 
         Raises
         ------
@@ -727,20 +832,20 @@ class NETIODevice(ABC):
     @abstractmethod
     def switch_output_group(self, group_id: int, state: bool) -> None:
         """
-        Switches an output group on or off: set_output_group_action() with ON or OFF. Experimental: output groups
+        Switches an output group on or off: outputs.groups.set_action() with ON or OFF. Experimental: output groups
         came with firmware 5.4.0, which isn't released yet.
 
         Parameters
         ----------
-        group_id: int
-            The group, 1 to OUTPUT_GROUP_COUNT.
-        state: bool
+        group_id : int
+            The group, 1 to OUTPUT_GROUP_COUNT (4).
+        state : bool
             True for on, False for off.
 
         Raises
         ------
         InvalidParameterValueError
-            The group id is outside 1 to OUTPUT_GROUP_COUNT.
+            The group id is outside 1 to OUTPUT_GROUP_COUNT, or the state isn't a bool.
         FeatureNotSupported
             The firmware is older than 5.4.0.
         """
@@ -755,18 +860,18 @@ class NETIODevice(ABC):
 
         Parameters
         ----------
-        group_id: int
-            The group, 1 to OUTPUT_GROUP_COUNT.
-        schedule_id: int
-            The ID of the schedule, 0 for none.
-        enabled: bool | None
-            Whether the schedule runs. If None, keeps the current state on the device.
+        group_id : int
+            The group, 1 to OUTPUT_GROUP_COUNT (4).
+        schedule_id : int
+            The id of the schedule, 0 for none.
+        enabled : bool | None
+            Whether the schedule runs. None keeps the state the device has.
 
         Raises
         ------
         InvalidParameterValueError
             The group id is outside 1 to OUTPUT_GROUP_COUNT, the schedule id isn't a whole number from 0 to
-            SCHEDULE_ID_MAX, or enabled isn't a bool.
+            4294967295, or enabled isn't a bool.
         FeatureNotSupported
             The firmware is older than 5.4.0.
         """
@@ -775,17 +880,17 @@ class NETIODevice(ABC):
     @abstractmethod
     def set_output_group_schedule_by_name(self, group_id: int, schedule_name: str, enabled: bool | None = None) -> None:
         """
-        Sets an output group's schedule by the schedule's name: set_output_group_schedule() with its ID. Experimental:
-        output groups came with firmware 5.4.0, which isn't released yet.
+        Sets an output group's schedule by the schedule's name: outputs.groups.set_schedule() with its id.
+        Experimental: output groups came with firmware 5.4.0, which isn't released yet.
 
         Parameters
         ----------
-        group_id: int
-            The group, 1 to OUTPUT_GROUP_COUNT.
-        schedule_name: str
+        group_id : int
+            The group, 1 to OUTPUT_GROUP_COUNT (4).
+        schedule_name : str
             The name of the schedule.
-        enabled: bool | None
-            Whether the schedule runs. If None, keeps the current state on the device.
+        enabled : bool | None
+            Whether the schedule runs. None keeps the state the device has.
 
         Raises
         ------
@@ -804,14 +909,20 @@ class NETIODevice(ABC):
 
     # region NBUS
     # Firmware 5.4.0 and newer, on devices made with NBUS. Experimental until 5.4.0 is released: the methods may change
-    # or go with it. A master lists its clients' outputs and inputs after its own, and the output and input methods
-    # take their ids; output_count and input_count stay the device's own.
+    # or go with it, and the first call of each warns with experimental.ExperimentalWarning. A master lists its
+    # clients' outputs and inputs after its own, and the output and input methods take their ids; output_count and
+    # input_count stay the device's own.
 
     @abstractmethod
     def has_nbus(self) -> bool:
         """
-        Whether the device has NBUS: firmware 5.4.0 or newer, and a device made with it. Experimental: NBUS came with
-        firmware 5.4.0, which isn't released yet.
+        Checks whether the device has NBUS: firmware 5.4.0 or newer, and a device made with it. Experimental: NBUS
+        came with firmware 5.4.0, which isn't released yet.
+
+        Returns
+        -------
+        bool
+            True when the device has NBUS, False otherwise.
         """
         pass
 
@@ -822,7 +933,8 @@ class NETIODevice(ABC):
 
         Returns
         -------
-        enabled, nbusRole (master or slave) and maxOutputCount, which the device sets to 48 at every boot.
+        dict[str, Any]
+            enabled, nbusRole (master or slave) and maxOutputCount, which the device sets to 48 at every boot.
 
         Raises
         ------
@@ -834,23 +946,25 @@ class NETIODevice(ABC):
     @abstractmethod
     def set_nbus_settings(self, enabled: bool | None = None, role: NbusRole | None = None) -> None:
         """
-        Enables or disables NBUS and sets the device's role on the line. None keeps the value the device has. Every
-        call restarts the device's NBUS, which applies the role, and saves the settings, without restarting the device.
-        Enabled, the line runs at full speed; disabled, the device only listens for an installation, and a master
-        drops the requests to its clients' outputs until it restarts. Experimental: NBUS came with firmware 5.4.0,
-        which isn't released yet.
+        Enables or disables NBUS and sets the device's role on the line. None keeps the value the device has. Making
+        a master an enabled slave drops its clients with their outputs and inputs. Experimental: NBUS came with
+        firmware 5.4.0, which isn't released yet.
+
+        Every call restarts the device's NBUS, which applies the role, and saves the settings, without restarting the
+        device. Enabled, the line runs at full speed; disabled, the device only listens for an installation, and a
+        master drops the requests to its clients' outputs until it restarts.
 
         Parameters
         ----------
-        enabled: bool | None
+        enabled : bool | None
             True to enable NBUS.
-        role: NbusRole | None
-            NbusRole.MASTER or SLAVE. A discover makes the devices it finds slaves itself.
+        role : NbusRole | None
+            NbusRole.MASTER or SLAVE, or the value as a string. A discover makes the devices it finds slaves itself.
 
         Raises
         ------
         InvalidParameterValueError
-            enabled isn't a bool, or the role isn't an NbusRole.
+            enabled isn't a bool, or the role isn't one of NbusRole.
         FeatureNotSupported
             The firmware is older than 5.4.0, or the device has no NBUS.
         """
@@ -860,30 +974,36 @@ class NETIODevice(ABC):
     def discover_nbus_devices(self, timeout: float = NBUS_DISCOVER_TIMEOUT) -> list[dict[str, Any]]:
         """
         Searches the line for devices, adds the new ones to the device list with their outputs and inputs, and waits
-        until they have reported them. Every device found saves itself as an enabled slave of this master, so don't
-        discover on a line with devices that aren't to be its clients. A master searches at full speed and finds only
-        devices with NBUS enabled: set a line up by enabling each client as a slave, then this device as a master, and
-        discover a few seconds later; one sent right after enabling found nothing. A listed device that doesn't answer
-        stays listed as Offline without its outputs and inputs; the
-        first new device takes its place and its output ids. Requests to the clients' outputs are dropped while the
-        search runs. Experimental: NBUS came with firmware 5.4.0, which isn't released yet.
+        until they have reported them. Every device found becomes an enabled slave of this master, so don't discover
+        on a line with devices that aren't to be its clients. Experimental: NBUS came with firmware 5.4.0, which isn't
+        released yet.
+
+        A master searches at full speed and finds only devices with NBUS enabled: set a
+        line up by enabling each client as a slave, then this device as a master, and discover a few seconds later.
+        A listed device that doesn't answer stays listed as Offline without its outputs and inputs; the first new
+        device takes its place and its output ids. Requests to the clients' outputs are dropped while the search runs.
 
         Parameters
         ----------
-        timeout: float
-            Seconds to wait for the devices found to report their outputs. The device saves the line when they have,
-            or after 30 s. A device still without outputs then is logged as a warning.
+        timeout : float
+            Seconds to wait for the devices found to report their outputs, NBUS_DISCOVER_TIMEOUT (35) by default. The
+            device saves the line when they have, or after 30 s. A device still without outputs then is logged as a
+            warning.
 
         Returns
         -------
-        The device list, as get_nbus_devices() gives it.
+        list[dict[str, Any]]
+            The device list, as nbus.get_devices() gives it.
 
         Raises
         ------
         InvalidParameterValueError
-            The timeout isn't a number of seconds.
+            The timeout isn't a number of seconds, 0 or more.
         ProtocolNotEnabled
             NBUS isn't enabled on the device as master. A discover from a slave would take the line over.
+        DeviceError
+            The device refused the discover: while an installation by button runs on the line, or when the master
+            can't take the request.
         FeatureNotSupported
             The firmware is older than 5.4.0, or the device has no NBUS.
         """
@@ -897,11 +1017,14 @@ class NETIODevice(ABC):
 
         Returns
         -------
-        One dict per client: deviceSN (its MAC, 12 lower-case hex digits), deviceName, brandModel, nbusRole, fwVersion,
-        status (Online or Offline), outputFrom and outputTo (the master's ids of its outputs, 0 without outputs), and
-        outputs, a list of {"id": <the client's own output number>, "name": <the master's name for it>}. Until a
-        client has reported, deviceName reads "name" and fwVersion "fwVersion". A slave, or a device without NBUS,
-        lists nothing.
+        list[dict[str, Any]]
+            One dict per client: deviceSN (its MAC, 12 lower-case hex digits), deviceName, brandModel, nbusRole,
+            fwVersion, status (Online or Offline), outputFrom and outputTo (the master's ids of its outputs, 0 without
+            outputs), and outputs, a list of {"id": <the client's own output number>, "name": <the master's name for
+            it>}. Until a client has reported, deviceName reads "name" and fwVersion "fwVersion"; the firmware up to
+            5.4.0 keeps the name and version a client had when it was first discovered. After the master booted with
+            NBUS disabled, the items have no outputFrom, outputTo or outputs. A slave, or a device without NBUS, lists
+            nothing.
 
         Raises
         ------
@@ -919,7 +1042,7 @@ class NETIODevice(ABC):
 
         Parameters
         ----------
-        device_sn: str
+        device_sn : str
             The client's deviceSN, its MAC, with or without separators.
 
         Raises
@@ -941,7 +1064,7 @@ class NETIODevice(ABC):
 
         Parameters
         ----------
-        device_sn: str
+        device_sn : str
             The client's deviceSN, its MAC, with or without separators.
 
         Raises
@@ -964,7 +1087,7 @@ class NETIODevice(ABC):
 
         Parameters
         ----------
-        device_sns: list[str]
+        device_sns : list[str]
             Every client's deviceSN once, in the new order.
 
         Raises
@@ -982,15 +1105,15 @@ class NETIODevice(ABC):
     def set_nbus_device_group(self, device_sn: str, group_id: int) -> None:
         """
         Puts every output of a client into an output group of the master, or takes them out of every group with 0
-        (groupId in get_output_data()). The client's own groups stay. Experimental: NBUS came with firmware 5.4.0,
+        (groupId in outputs.get_data()). The client's own groups stay. Experimental: NBUS came with firmware 5.4.0,
         which isn't released yet.
 
         Parameters
         ----------
-        device_sn: str
+        device_sn : str
             The client's deviceSN, its MAC, with or without separators.
-        group_id: int
-            The group, 1 to OUTPUT_GROUP_COUNT, or 0 for no group.
+        group_id : int
+            The group, 1 to OUTPUT_GROUP_COUNT (4), or 0 for no group.
 
         Raises
         ------
@@ -1013,8 +1136,9 @@ class NETIODevice(ABC):
 
         Returns
         -------
-        One dict per output of the master: id, and slaveId, deviceName and deviceSN of the client it belongs to, which
-        are 0, None and None for the master's own outputs. Empty on a device without NBUS.
+        list[dict[str, Any]]
+            One dict per output of the master: id, and slaveId, deviceName and deviceSN of the client it belongs to,
+            which are 0, None and None for the master's own outputs. Empty on a device without NBUS.
 
         Raises
         ------
@@ -1031,29 +1155,36 @@ class NETIODevice(ABC):
     @abstractmethod
     def get_wifi_settings(self) -> dict[str, Any]:
         """
-        Produces all relevant information about the Wi-Fi settings on the device.
+        Gets the device's Wi-Fi settings.
 
         Returns
         -------
-            Dict of all the available Wi-Fi settings and their current values.
+        dict[str, Any]
+            The Wi-Fi settings in the device's own form.
+
+        Raises
+        ------
+        FeatureNotSupported
+            On firmware 2.x to 4.x, the device has no Wi-Fi.
         """
         pass
 
     @abstractmethod
     def set_wifi_settings(self, ssid: str, password: str) -> None:
         """
-        Connects the device to a specified Wi-Fi network provided the SSID and password.
+        Connects the device to a Wi-Fi network.
 
         Parameters
         ----------
-        ssid: str
-            The name of the network to connect to, this can be a hidden network.
-        password: str
-            Password of the target network.
+        ssid : str
+            The name of the network, which can be a hidden one.
+        password : str
+            The network's password; an empty one connects to an open network.
 
-        Returns
-        -------
-            True if the device accepted the new settings, False if the network could not be set.
+        Raises
+        ------
+        FeatureNotSupported
+            On firmware 2.x to 4.x, the device has no Wi-Fi.
         """
         pass
 
@@ -1067,28 +1198,32 @@ class NETIODevice(ABC):
         hostname: str | None = None,
     ) -> None:
         """
-        Sets the device static address on the currently connected Wi-Fi network. Any argument left as None keeps
-        the value currently configured on the device. When the device is currently using DHCP, address, net_mask
-        and gateway are required.
+        Gives the device a static address on its Wi-Fi network. On 5.x None keeps the value the device has, and on
+        DHCP address, net_mask and gateway are needed; firmware 2.x to 4.x needs every argument.
 
         Parameters
         ----------
-        address: str | None
-            The IPv4 address the device should use.
-        net_mask: str | None
-            The network mask for the subnet.
-        gateway: str | None
-            Gateway IPv4 for the device.
-        dns_server: str | None
-            The DNS server the device will use for domain resolution.
-        hostname: str | None
-            The hostname of the device. The device will appear on the network under this name.
-            Note: on 5.0.0+ firmware the hostname is taken from the device name, so this argument is ignored and a
-            warning is logged. Use rename_device to change it.
+        address : str | None
+            The device's IPv4 address.
+        net_mask : str | None
+            The network mask.
+        gateway : str | None
+            The gateway's IPv4 address.
+        dns_server : str | None
+            The DNS server's address.
+        hostname : str | None
+            The device's name on the network. Firmware 5.x takes the hostname from the device name, so there it is
+            ignored with a warning: change it with system.rename().
 
-        Returns
-        -------
-            Bool signalizing the success of the device settings.
+        Raises
+        ------
+        InvalidParameterValueError
+            The device is on DHCP and address, net_mask or gateway is None. On firmware 2.x to 4.x, any argument is
+            None.
+        CommunicationError
+            The device returned no Wi-Fi configuration; nothing is sent (5.x).
+        FeatureNotSupported
+            On firmware 2.x to 4.x, the device has no Wi-Fi.
         """
         pass
 
@@ -1097,39 +1232,46 @@ class NETIODevice(ABC):
     @abstractmethod
     def import_config(self, file: str | os.PathLike[str] | io.BufferedIOBase | io.TextIOBase, **kwargs: Any) -> None:
         """
-        Import configuration to the device from a JSON file. On 5.x the device restarts with it, and the method logs in
-        again once it is back, over HTTPS or HTTP and on the port the configuration sets the web server to.
+        Imports a configuration to the device from a JSON file. On 5.x the device restarts with it, and the method
+        logs in again once it is back, over HTTPS or HTTP and on the port the configuration sets the web server to.
 
         Parameters
         ----------
         file : str | os.PathLike[str] | io.BufferedIOBase | io.TextIOBase
             The path of the JSON configuration, or the configuration as a file opened in binary or text mode.
-        **kwargs
+        **kwargs : Any
             On 5.x: username and password to log in with afterwards, for a configuration with other credentials.
-            login=False returns without logging in.
+            login=False returns without logging in. On firmware 2.x to 4.x: sleep_time, the seconds to wait for the
+            device's restart.
 
         Raises
         ------
+        InvalidParameterValueError
+            The file isn't a path or a file object, or doesn't hold a JSON object (5.x). Nothing is sent.
+        PermissionError
+            On firmware 2.x to 4.x and 5.1.x, the logged-in user lacks the can_alter_settings privilege.
         CommunicationError
-            The device wasn't back within CONFIG_IMPORT_RESTART_TIMEOUT seconds (5.x).
+            The device wasn't back within CONFIG_IMPORT_RESTART_TIMEOUT (90) seconds, longer on Wi-Fi or over HTTPS
+            (5.x).
         FeatureNotSupported
-            On firmware 5.0.x and 5.1.x over HTTPS, which take the upload over HTTP only. Nothing is sent.
+            On firmware 5.1.x over HTTPS, which takes the upload over HTTP only. Nothing is sent.
         """
         pass
 
     @abstractmethod
     def export_config(self, save_file: str | None = None) -> dict[str, Any]:
         """
-        Export the device's configuration to a JSON file.
+        Exports the device's configuration, and saves it to a JSON file if one is given.
 
         Parameters
         ----------
-        save_file: str
-            The path to the file you want to save the configuration to. Default is None, which returns the JSON,
-             but doesn't save a file.
+        save_file : str | None
+            The path of the file to save the configuration to. None only returns it.
+
         Returns
         -------
-            The JSON configuration in the firmware's own export form, which import_config() takes back:
+        dict[str, Any]
+            The configuration in the firmware's own export form, which system.import_config() takes back:
             {"config": {<group>: ...}} on 5.1.x, {<group>: {<group>: ...}} on 5.2.x and newer.
         """
         pass
@@ -1137,7 +1279,12 @@ class NETIODevice(ABC):
     @abstractmethod
     def update_firmware(self, file: str | os.PathLike[str] | io.BufferedIOBase) -> "NETIODevice":
         """
-        Upload a firmware file to the device and begin the upgrade. Note this locks the device out for a time.
+        Uploads a firmware package to the device, which updates itself and restarts. Returns the new device object,
+        to use in place of this one.
+
+        On 5.x the method waits until the device is back, up to FIRMWARE_UPLOAD_RESTART_TIMEOUT (180) seconds after
+        the upload, longer on Wi-Fi or over HTTPS, and logs this object out. It returns normally when the device comes
+        back with the firmware it had: compare the new object's system.get_version_detailed() when that matters.
 
         Parameters
         ----------
@@ -1146,32 +1293,38 @@ class NETIODevice(ABC):
 
         Returns
         -------
+        NETIODevice
             The device object for the updated firmware. NetioManager creates it anew, and it can be of another class
-            than this one, so use it in place of this object.
+            than this one.
 
         Raises
         ------
+        TypeError
+            On firmware 5.2.x and newer, the file isn't a path or a file opened in binary mode.
+        PermissionError
+            On firmware 2.x to 4.x and 5.1.x, the logged-in user lacks the can_alter_settings privilege.
         CommunicationError
-            The device refused the upload, or didn't restart within FIRMWARE_UPLOAD_RESTART_TIMEOUT seconds after it
-            (5.x).
+            The device refused the upload or didn't come back in time (5.x), or the device object has no NetioManager
+            to create the new one with, which is checked only after the upload.
         FeatureNotSupported
-            On firmware 5.0.x and 5.1.x over HTTPS, which take the upload over HTTP only. Nothing is sent.
+            On firmware 5.1.x over HTTPS, which takes the upload over HTTP only. Nothing is sent.
         """
         pass
 
     @abstractmethod
     def rename_device(self, device_name: str) -> None:
         """
-            Rename the device to the provided name, requried to be administrator to change settings.
+        Renames the device. On 5.x the device's hostname on the network follows its name.
 
         Parameters
         ----------
-        device_name
-            The desired name of the device
+        device_name : str
+            The device's new name, 1 to 64 characters on 5.x.
 
-        Returns
-        -------
-            None
+        Raises
+        ------
+        InvalidParameterValueError
+            The name isn't a string of 1 to 64 characters (5.x).
         """
         pass
 
@@ -1187,115 +1340,138 @@ class NETIODevice(ABC):
         syslog_port: int | None = None,
     ) -> None:
         """
-        Sets the system settings on device given the provided parameters. Any argument left as None keeps the
-        value currently configured on the device.
+        Sets the system settings. None keeps the value the device has.
+
         Parameters
         ----------
-        device_name : str
-            The desired name of the device, 1 to 64 characters on 5.x firmware.
-        port : int
-            The port on which the device communication will run.
-            Note: on 5.0.0+ firmware the port is set with set_server_settings, so this argument is ignored and a
-            warning is logged.
-        periodic_restart : bool
-            Toggle for the periodic restart feature.
-        restart_period : int
-            The period at which the device will restart, in minutes, 10 to 4294967295 on 5.x firmware. Can be changed
-            regardless of periodic restart being toggled on or off.
-        syslog_enable : bool
-            Toggle for sending the device's log to a syslog server. On 5.x firmware a syslog change is stored at once
+        device_name : str | None
+            The device's name, 1 to 64 characters on 5.x firmware.
+        port : int | None
+            The web server's port on firmware 2.x to 4.x. Firmware 5.x sets it with network.set_server_settings(), so
+            there it is ignored with a warning.
+        periodic_restart : bool | None
+            Whether the device restarts periodically.
+        restart_period : int | None
+            How often the device restarts, in minutes, 10 to 4294967295 on 5.x firmware, which stores a period above
+            2147483647 as 2147483647. It can be set while the periodic restart is off.
+        syslog_enable : bool | None
+            Whether the device sends its log to a syslog server. On 5.x firmware a syslog change is stored at once
             but takes effect only after a restart.
-        syslog_server : str
+        syslog_server : str | None
             The address of the syslog server: an IPv4 address, or empty, on 5.x firmware, which takes no hostname.
-        syslog_port : int
+        syslog_port : int | None
             The UDP port of the syslog server, 1 to 65535.
 
         Raises
         ------
         InvalidParameterValueError
             A value is of the wrong type or outside these limits (5.x firmware). Nothing is read or sent.
+        CommunicationError
+            The device returned no configuration; nothing is sent (5.x).
+        NotImplementedError
+            On firmware 2.x to 4.x, a syslog argument isn't None.
         """
         pass
 
     @abstractmethod
     def get_system_settings(self) -> dict[str, Any]:
         """
-        Gets the system settings on the device: the device name, the periodic restart and the syslog settings, the
-        ones set_system_settings() changes.
+        Gets the system settings: the device name, the periodic restart and, on 5.x firmware, the syslog settings,
+        the ones system.set_settings() changes.
 
         Returns
         -------
+        dict[str, Any]
             The system settings in the device's own form, on 5.x firmware the fields of system/config.
+
+        Raises
+        ------
+        CommunicationError
+            The device returned no system settings (5.x).
         """
         pass
 
     @abstractmethod
     def get_system_info(self) -> dict[str, Any]:
         """
-        Gets the system info on the device.
+        Gets the device's information: its serial number, its firmware, and the outputs, inputs and network interfaces
+        it has.
 
         Returns
         -------
-            System info on the device in JSON format.
+        dict[str, Any]
+            The device's system/info on 5.x, with fwVersion, fwRevision, deviceSN, outputCount, inputCount,
+            wifiSupport and ethSupport among its fields.
         """
         pass
 
     @abstractmethod
     def get_uptime(self) -> int:
         """
-        Gets the device's current uptime in seconds.
+        Gets how long the device has been running since its last start.
 
         Returns
         -------
-            An integer representing the uptime in seconds.
+        int
+            The uptime in seconds; 0 when the device's reply holds none (5.x).
         """
         pass
 
     @abstractmethod
     def reset_power_consumption_counters(self) -> None:
         """
-        Resets the power consumption counters on the device for all metered outputs. An NBUS master's clients' outputs
-        are left out: the firmware can't reset their counters from the master.
-
-        Returns
-        -------
+        Resets the consumption counters of every metered output. An NBUS master's clients' outputs are left out: the
+        firmware can't reset their counters from the master.
         """
         pass
 
     @abstractmethod
     def reset_output_consumption_counter(self, output_id: int) -> None:
         """
-        Resets power consumption counters for a specific output by its ID.
+        Resets one output's consumption counters. The firmware can't reset an NBUS client's output from the master.
 
         Parameters
         ----------
         output_id : int
-            The number of the output to reset counters for.
+            The number of the output.
+
+        Raises
+        ------
+        InvalidSocketIndex
+            The device has no output with this number.
+        DeviceError
+            The output is an NBUS client's, which the device refuses.
         """
         pass
 
     @abstractmethod
     def reset_global_consumption_counter(self) -> None:
         """
-        Resets the consumption counter of all outputs together (energy and reverseEnergy in get_global_measurement()).
-        The outputs' own counters stay, reset_power_consumption_counters() resets those.
+        Resets the consumption counter of all outputs together (energy and reverseEnergy in
+        measurement.get_global()). The outputs' own counters stay; measurement.reset_counters() resets those.
         """
         pass
 
     @abstractmethod
     def set_periodic_restart(self, enable: bool | None = None, restart_period: int | None = None) -> None:
         """
-        Sets the periodic restart feature toggle and optionally changes the restart period.
+        Turns the periodic restart on or off and sets its period: system.set_settings() with these two. None keeps
+        the value the device has.
+
         Parameters
         ----------
-        enable : bool
-            Should the restart feature be enabled. If None, keeps the value currently set on the device.
-        restart_period : int
-            Time in minutes for the periodic restart feature.
+        enable : bool | None
+            Whether the device restarts periodically.
+        restart_period : int | None
+            How often the device restarts, in minutes, 10 to 4294967295 on 5.x firmware, which stores a period above
+            2147483647 as 2147483647.
 
-        Returns
-        -------
-
+        Raises
+        ------
+        InvalidParameterValueError
+            A value is of the wrong type or outside these limits (5.x firmware).
+        CommunicationError
+            The device returned no configuration; nothing is sent (5.x).
         """
         pass
 
@@ -1317,39 +1493,53 @@ class NETIODevice(ABC):
     @abstractmethod
     def get_current_user(self) -> dict[str, Any]:
         """
-        Gets the logged-in user that corresponds to the session id used in this request.
+        Gets the logged-in user's configuration. Firmware 5.x refuses it to a user with only can_login.
 
         Returns
         -------
-        JSON containing the current user information.
+        dict[str, Any]
+            The user's configuration in the device's own form, on 5.x with its name and privileges; {} when the
+            device returns none.
+
+        Raises
+        ------
+        UnauthorizedError
+            The device refused the request (5.x).
         """
         pass
 
     @abstractmethod
     def get_users(self) -> dict[str, Any]:
         """
-        Gets the users on the device.
+        Gets the users on the device. Firmware 5.4.0 refuses the list to a user with only can_login.
 
         Returns
         -------
-            A dictionary keyed by username. On 5.x firmware the values only hold the name, use
-            get_user_privileges() for a user's privileges.
+        dict[str, Any]
+            A dict keyed by username. On 5.x firmware the values only hold the name; users.get_privileges() gives a
+            user's privileges.
+
+        Raises
+        ------
+        UnauthorizedError
+            The device refused the request (5.4.0).
         """
         pass
 
     @abstractmethod
     def get_user_privileges(self, username: str) -> list[str]:
         """
-        Gets a list of privileges for the specified user.
+        Gets a user's privileges.
 
         Parameters
         ----------
         username : str
-            The username of the user. Usernames can be found by get_current_user() or get_users().
+            The user's name, as users.get_all() lists it.
 
         Returns
         -------
-            A list of string priviledges associated with the specified user.
+        list[str]
+            The privileges the user has, such as "can_login".
 
         Raises
         ------
@@ -1366,8 +1556,8 @@ class NETIODevice(ABC):
 
         Parameters
         ----------
-        new_password: str
-            The desired password for the account.
+        new_password : str
+            The new password.
         """
         pass
 
@@ -1379,13 +1569,13 @@ class NETIODevice(ABC):
 
         Parameters
         ----------
-        username: str
-            The username of the account you want to change the password for.
-        old_password: str
-            The current password of the account. Firmware 2.x-4.x needs it, 5.x firmware doesn't ask for it and it
-            is not used there.
-        new_password: str
-            The desired password for the account.
+        username : str
+            The user whose password changes.
+        old_password : str
+            The user's current password. Firmware 2.x to 4.x needs it; 5.x firmware doesn't ask for it and it isn't
+            used there.
+        new_password : str
+            The new password.
 
         Raises
         ------
@@ -1397,45 +1587,52 @@ class NETIODevice(ABC):
     @abstractmethod
     def create_user(self, username: str, password: str, privileges: list[str] | None = None) -> None:
         """
-        Creates a new user on the device with the given parameters.
+        Creates a user. On 5.x it returns once users.get_all() lists the new user.
 
         Parameters
         ----------
         username : str
-            The username of the account you want to create.
+            The new user's name.
         password : str
-            The password for the account.
-        privileges : List[str]
-            The privileges of the new user. None or an empty list gives the user only can_login.
-            On 5.x firmware the possible privileges are the ones in constants.USER_PRIVILEGES: "can_alter_rules",
-            "can_alter_settings", "can_alter_users", "can_login", "can_control_outputs", "can_alter_outputs",
-            "can_view_settings", "can_alter_devices", "can_view_history", "can_control_user_buttons",
-            "can_browse_logs" and "can_use_tunnels". On firmware 2.x-4.x the library accepts the same ones without
-            can_alter_devices, can_view_history and can_control_user_buttons.
+            The new user's password.
+        privileges : list[str] | None
+            The new user's privileges. None or an empty list gives the user only can_login; on firmware 2.x to 4.x
+            an empty list gives no privileges. On 5.x firmware the possible privileges are the ones in
+            constants.USER_PRIVILEGES: "can_alter_rules", "can_alter_settings", "can_alter_users", "can_login",
+            "can_control_outputs", "can_alter_outputs", "can_view_settings", "can_alter_devices", "can_view_history",
+            "can_control_user_buttons", "can_browse_logs" and "can_use_tunnels". On firmware 2.x to 4.x the library
+            accepts the same ones without can_alter_devices, can_view_history and can_control_user_buttons.
 
         Raises
         ------
         InvalidParameterValueError
-            A privilege is not one of the possible ones (5.x firmware, 2.x-4.x raise ValueError).
+            A privilege is not one of the possible ones (5.x firmware; 2.x to 4.x raise ValueError).
         ElementAlreadyExists
             A user with this username already exists (5.x firmware).
+        CommunicationError
+            users.get_all() didn't list the user within USER_LIST_SYNC_TIMEOUT (3) seconds (5.x).
         """
         pass
 
     @abstractmethod
     def remove_user(self, username: str) -> None:
         """
-        Removes the specified user, requires your account to have a privilege to edit users.
+        Removes a user. Requires the can_alter_users privilege. Log out the user's open sessions first: firmware 5.3.3
+        and 5.4.0 don't handle a request from the session of a user that was removed.
+
+        On 5.x it returns once users.get_all() no longer lists the user.
 
         Parameters
         ----------
         username : str
-            The username of the account you want to remove.
+            The user to remove.
 
         Raises
         ------
         ElementNotFound
             The user doesn't exist on the device (5.x firmware).
+        CommunicationError
+            users.get_all() still listed the user USER_LIST_SYNC_TIMEOUT (3) seconds later (5.x).
         """
         pass
 
@@ -1447,10 +1644,10 @@ class NETIODevice(ABC):
         Parameters
         ----------
         username : str
-            The username of the account whose privileges you want to change.
-        privileges : List[str]
-            The complete new list of privileges, see create_user() for the possible ones. Privileges that are not
-            in the list are taken away, so an empty list leaves the user without any, including can_login.
+            The user whose privileges change.
+        privileges : list[str]
+            The complete new list of privileges, as for users.create(). Privileges that are not in the list are taken
+            away, so an empty list leaves the user without any, including can_login.
 
         Raises
         ------
@@ -1458,6 +1655,8 @@ class NETIODevice(ABC):
             A privilege is not one of the possible ones.
         ElementNotFound
             The user doesn't exist on the device.
+        CommunicationError
+            The device returned no configuration; nothing is sent (5.x).
         """
         pass
 
@@ -1470,18 +1669,20 @@ class NETIODevice(ABC):
         Parameters
         ----------
         username : str
-            The username of the account whose privilege you want to change.
+            The user whose privilege changes.
         privilege : str
-            The privilege to change, see create_user() for the possible ones.
+            The privilege to change, one of those users.create() takes.
         state : bool
             True grants the privilege, False takes it away.
 
         Raises
         ------
         InvalidParameterValueError
-            The privilege is not one of the possible ones.
+            The privilege is not one of the possible ones, or the state isn't a bool.
         ElementNotFound
             The user doesn't exist on the device.
+        CommunicationError
+            The device returned no configuration; nothing is sent (5.x).
         """
         pass
 
@@ -1492,24 +1693,25 @@ class NETIODevice(ABC):
     @abstractmethod
     def get_active_protocols(self) -> list[int]:
         """
-        Produces a list of the currently active protocols.
+        Lists the M2M protocols that are enabled, by their ids: 103 XML, 104 JSON, 105 URL API, 106 Telnet, 107
+        Modbus, 108 MQTT, 109 Netio Push and 110 SNMP. NETIO Cloud isn't listed on 5.x.
 
         Returns
         -------
-            List of IDs of the currently active protocols. Can be None if there is no enabled protocol.
+        list[int]
+            The ids of the enabled protocols; empty when none is.
         """
         pass
 
     @abstractmethod
     def get_supported_protocols(self) -> list[int]:
         """
-        Produces a list of all the protocols supported by the current device, also contains relevant information about
-        those protocols.
+        Lists the M2M protocols the device has, by the ids protocols.get_active() uses.
 
         Returns
         -------
-        List containing a list of all the protocols available on the device and relevant information, such as the
-        enabled protocols and setting details.
+        list[int]
+            The ids of the protocols the device has.
         """
         pass
 
@@ -1518,74 +1720,80 @@ class NETIODevice(ABC):
     @abstractmethod
     def set_cloud_state(self, state: bool) -> None:
         """
-        Set the cloud state of the device.
+        Enables or disables NETIO Cloud. After disabling a Cloud that was connected, restart the device before enabling
+        it again: firmware 5.4.0 doesn't handle the Cloud enabled again without a restart.
+
+        After enabling, it waits CLOUD_DEFAULT_CONNECTION_WAIT (10) seconds, about the time the device takes to
+        connect; it doesn't check that it did (5.x).
 
         Parameters
         ----------
-        state: bool
-            The desired state of the cloud connection.
+        state : bool
+            True enables NETIO Cloud, False disables it.
 
-        Returns
-        -------
-            None
+        Raises
+        ------
+        InvalidParameterValueError
+            The state isn't a bool (5.x).
         """
         pass
 
     @abstractmethod
     def get_cloud_state(self) -> dict[str, Any]:
         """
-        Get the cloud state of the device.
+        Gets the state of NETIO Cloud on the device.
 
         Returns
         -------
-            Dict object of the api request's response.
+        dict[str, Any]
+            On 5.x, among others, enabled, status and email: the account the device is registered to, or
+            CLOUD_NOT_ADDED ("NOT ADDED"). On firmware 2.x to 4.x the device's whole reply.
         """
         pass
 
     @abstractmethod
     def set_on_premise(self, url: str) -> None:
         """
-        Set the on-premise server of the device.
+        Sets an on-premise NETIO Cloud server for the device, then waits CLOUD_ACTION_COMMUNICATION_DELAY (3) seconds,
+        about the time the device takes to contact it; it doesn't check that it did (5.x).
 
         Parameters
         ----------
-        url: str
-            The URL of the on-premise server.
-
-        Returns
-        -------
-            None
+        url : str
+            The server's host name; the device builds the address it registers at from it.
         """
         pass
 
     @abstractmethod
     def register_to_cloud(self, token: str) -> None:
         """
-        Register the device to the cloud using the provided token.
+        Registers the device to NETIO Cloud, then waits CLOUD_ACTION_COMMUNICATION_DELAY (3) seconds, about the time
+        the device takes to contact it; it doesn't check that it did (5.x).
 
         Parameters
         ----------
-        token: str
-            The token for the device.
-
-        Returns
-        -------
-            None
+        token : str
+            The registration token from the NETIO Cloud account.
         """
         pass
 
     @abstractmethod
     def remove_from_cloud(self) -> None:
         """
-        Remove the device from NETIO Cloud, as the web interface's "Remove device" button does.
+        Removes the device from NETIO Cloud, as the web interface's "Remove device" button does. NETIO Cloud has to be
+        enabled and MQTT and Netio Push disabled, and the Cloud disabled afterwards: firmware 5.4.0 doesn't handle a
+        Cloud left enabled after a remove.
 
-        NETIO Cloud has to be enabled: a disabled one answers the request without removing anything. Returns once the
-        device reads as not registered, at once for a device that isn't.
+        Returns once the device reads as not registered, at once for a device that isn't. Disable the Cloud right
+        after with protocols.cloud.set_state(False). After a second remove, such as a retry after CommunicationError,
+        wait about 20 s before disabling, or restart the device instead: firmware 5.4.0 doesn't handle a disable while
+        the Cloud reconnects after it.
 
         Raises
         ------
         CommunicationError
-            The device still reads as registered CLOUD_REMOVE_TIMEOUT seconds after the request.
+            The device still reads as registered CLOUD_REMOVE_TIMEOUT (30) seconds after the request, as it does when
+            the Cloud is disabled or MQTT or Netio Push enabled: the device then answers without removing anything.
         """
         pass
 
@@ -1595,11 +1803,12 @@ class NETIODevice(ABC):
     @abstractmethod
     def get_urlapi_state(self) -> dict[str, Any]:
         """
-        Get the URL API state of the device.
+        Gets the URL API's settings.
 
         Returns
         -------
-            JSON object containing the URL API information.
+        dict[str, Any]
+            The URL API's settings in the device's own form.
         """
         pass
 
@@ -1611,17 +1820,24 @@ class NETIODevice(ABC):
         write_password: str | None = None,
     ) -> None:
         """
-        Configures the URL API protocol with the provided parameters. Any argument left as None keeps the value
-        currently configured on the device.
+        Sets the URL API's settings. None keeps the value the device has on 5.x; firmware 2.x to 4.x needs every
+        argument.
 
         Parameters
         ----------
-        protocol_enabled: bool | None
-            Toggle of the enabled protocol. Not that if any other protocols are enabled, this one is to take precedence.
-        write_enable: bool | None
-            Enable Write portion of the API. URLAPI doesn't have a read-only part such as JSON or XML.
-        write_password: str | None
-            The password for the Write portion of the API.
+        protocol_enabled : bool | None
+            Whether the URL API is enabled.
+        write_enable : bool | None
+            Whether the API's write part is enabled. The URL API has no read-only part, unlike JSON or XML.
+        write_password : str | None
+            The password of the write part.
+
+        Raises
+        ------
+        InvalidParameterValueError
+            On firmware 2.x to 4.x, an argument is None.
+        CommunicationError
+            The device returned no configuration; nothing is sent (5.x).
         """
         pass
 
@@ -1631,11 +1847,12 @@ class NETIODevice(ABC):
     @abstractmethod
     def get_modbus_state(self) -> dict[str, Any]:
         """
-        Get the Modbus M2M API state of the device.
+        Gets the Modbus API's settings.
 
         Returns
         -------
-            JSON object containing the Modbus M2M API information.
+        dict[str, Any]
+            The Modbus API's settings in the device's own form.
         """
         pass
 
@@ -1649,21 +1866,28 @@ class NETIODevice(ABC):
         ip_to: str | None = None,
     ) -> None:
         """
-        Configures the modbus M2M protocol with the provided parameters. Any argument left as None keeps the value
-        currently configured on the device.
+        Sets the Modbus API's settings. None keeps the value the device has on 5.x; firmware 2.x to 4.x needs
+        protocol_enabled, and takes port 502 and the IP filter off for None.
 
         Parameters
         ----------
-        protocol_enabled: bool
-            Toggle of the enabled protocol. Not that if any other protocols are enabled, this one is to take precedence.
-        port: int
-            The port the protocol will be listening on.
-        ip_filter_enabled: bool
-            Toggle of the IP filter. If enabled, only the IP addresses in the range will be able to access the protocol.
-        ip_from: str
-            The start of the IP range.
-        ip_to: str
-            The end of the IP range.
+        protocol_enabled : bool | None
+            Whether the Modbus API is enabled.
+        port : int | None
+            The port the API listens on.
+        ip_filter_enabled : bool | None
+            Whether only the addresses from ip_from to ip_to may use the API.
+        ip_from : str | None
+            The first address of the range.
+        ip_to : str | None
+            The last address of the range.
+
+        Raises
+        ------
+        InvalidParameterValueError
+            On firmware 2.x to 4.x, protocol_enabled is None.
+        CommunicationError
+            The device returned no configuration; nothing is sent (5.x).
         """
         pass
 
@@ -1674,74 +1898,106 @@ class NETIODevice(ABC):
     @abstractmethod
     def upload_mqtt_client_key(self, key: str) -> None:
         """
-        Upload a MQTT client private key to the device. On 5.x firmware raises InvalidParameterValueError, before
-        anything is sent, unless it is one unencrypted private key as PEM of at most 8192 bytes.
+        Uploads the private key of the device's MQTT client certificate, used when clientcert is true. Upload it with
+        MQTT disabled.
+
+        The device uses the MQTT files only with clientcert true in the MQTT configuration, from its next SET; a
+        reconnect keeps the files it had. Before firmware 5.4.0, the client certificate file has to be at least as
+        long as the CA file.
 
         Parameters
         ----------
-        key: str
-            The private key to upload to the device, as PEM text.
+        key : str
+            The private key, as PEM text.
+
+        Raises
+        ------
+        InvalidParameterValueError
+            On 5.x firmware, the text isn't one unencrypted private key as PEM of at most 8192 bytes. Nothing is
+            sent.
+        FeatureNotSupported
+            On firmware 2.x to 4.x.
         """
         pass
 
     @abstractmethod
     def upload_mqtt_client_certificate(self, cert: str) -> None:
         """
-        Uploads the MQTT client certificate to the device. On 5.x firmware raises InvalidParameterValueError,
-        before anything is sent, unless it is a certificate as PEM of at most 8192 bytes.
+        Uploads the device's MQTT client certificate, used when clientcert is true. Upload it with MQTT disabled.
+
+        The device uses the MQTT files only with clientcert true in the MQTT configuration, from its next SET; a
+        reconnect keeps the files it had. Before firmware 5.4.0, the client certificate file has to be at least as
+        long as the CA file.
 
         Parameters
         ----------
-        cert: str
-            The client certificate to upload to the device, as PEM text.
+        cert : str
+            The client certificate, as PEM text.
+
+        Raises
+        ------
+        InvalidParameterValueError
+            On 5.x firmware, the text isn't one certificate as PEM of at most 8192 bytes. Nothing is sent.
+        FeatureNotSupported
+            On firmware 2.x to 4.x.
         """
         pass
 
     @abstractmethod
     def upload_mqtt_ca_certificate(self, ca: str) -> None:
         """
-        Uploads the root CA certificate to the device. On 5.x firmware raises InvalidParameterValueError, before
-        anything is sent, unless it is PEM text with one or more certificates of at most 8192 bytes together.
+        Uploads the CA certificate the device checks its MQTT broker against when clientcert is true. Upload it with
+        MQTT disabled.
+
+        The device uses the MQTT files only with clientcert true in the MQTT configuration, from its next SET; a
+        reconnect keeps the files it had. Before firmware 5.4.0, the client certificate file has to be at least as
+        long as the CA file.
 
         Parameters
         ----------
-        ca: str
-            The root CA certificate to upload, as PEM text.
+        ca : str
+            The CA certificate, or several, as PEM text.
+
+        Raises
+        ------
+        InvalidParameterValueError
+            On 5.x firmware, the text isn't one or more certificates as PEM of at most 8192 bytes together. Nothing
+            is sent.
+        FeatureNotSupported
+            On firmware 2.x to 4.x.
         """
         pass
 
     @abstractmethod
     def get_mqttflex_state(self) -> dict[str, Any]:
         """
-        Gets the state of the MQTT Flex protocol currently set on the device.
+        Gets whether MQTT is enabled and its configuration.
 
         Returns
         -------
-            A dict with `enable` and `config`, the MQTT configuration as a dict.
+        dict[str, Any]
+            enable and config, the MQTT configuration as a dict; {} when the device returns none.
 
         Raises
         ------
         CommunicationError
             The device returned a configuration that isn't JSON.
+        FeatureNotSupported
+            On firmware 2.x to 4.x.
         """
         pass
 
     @abstractmethod
     def set_mqttflex_state(self, state: bool | None = None, config: dict[str, Any] | None = None) -> None:
         """
-        Sets the state and if provided configuration of the MQTT Flex protocol.
-
-        Enables or disables the protocol based on the state given. If a state is
-        given, but not configuration is given, the method will only apply changes
-        to the state and keep the configuration that is present on device.
+        Enables or disables MQTT and sets its configuration. None keeps what the device has.
 
         Parameters
         ----------
-        state: bool | None
-            A boolean to determine if the protocol should be enabled or disabled. If None, keeps the state that is
-            present on device.
-        config: dict
-            A dict object containing the desired MQTT configuration to upload to the device.
+        state : bool | None
+            Whether MQTT is enabled.
+        config : dict[str, Any] | None
+            The MQTT configuration.
 
         Raises
         ------
@@ -1751,11 +2007,16 @@ class NETIODevice(ABC):
             sent.
         DeviceError
             With the code `ConfigNotApplied`: the device answered OK and doesn't hold the configuration that was sent,
-            or it stored the configuration, and MQTT is enabled but not running. The message says which, with the
-            reason from the device's log when the user may read it.
+            or MQTT is enabled but not running. The message says which, with the reason from the device's log when
+            the user may read it.
         CommunicationError
-            The device didn't answer, or the connection dropped after the request went out, which usually means the
-            device restarted on it. The request isn't sent a second time.
+            The device returned no configuration to send back with a state alone, and nothing is sent; or the device
+            didn't answer, or the connection dropped after the request went out, which usually means the device
+            restarted on it, as it can when a large configuration is set while MQTT runs: disable MQTT first. Firmware
+            up to 5.4.0 doesn't answer a configuration longer than 7418 characters. The request isn't sent a second
+            time.
+        FeatureNotSupported
+            On firmware 2.x to 4.x.
         """
         pass
 
@@ -1765,11 +2026,12 @@ class NETIODevice(ABC):
     @abstractmethod
     def get_json_api_state(self) -> dict[str, Any]:
         """
-        Get the JSON M2M API state of the device.
+        Gets the JSON API's settings.
 
         Returns
         -------
-            JSON object containing the JSON API information.
+        dict[str, Any]
+            The JSON API's settings in the device's own form.
         """
         pass
 
@@ -1783,43 +2045,54 @@ class NETIODevice(ABC):
         write_auth: tuple[str, str] | None = None,
     ) -> None:
         """
-        Function for configuring the JSON M2M on the device. Any argument left as None keeps the value currently
-        configured on the device.
+        Sets the JSON API's settings. None keeps the value the device has; firmware 2.x to 4.x needs
+        protocol_enabled.
 
         Parameters
         ----------
-        protocol_enabled: bool
-            Toggle of the enabled protocol. Not that if any other protocols are enabled, this one is to take precedence.
-        read_enable: bool
-            Enable Read-Only portion of the API. This uses a different authentication from the Read-Write permissions.
-        write_enable: bool
-            Enable Read-Write portion of the API. Can be enabled regardless of Read-Only.
-        read_auth: tuple[str, str]
-            A tuple of the authentication pair for the Read-Only portion of the API. This does not have to be same as
-            the write_auth.
-        write_auth: tuple[str, str]
-            A tuple of the authentication pair for the Read-Write portion of the API. This does not have to be same as
-            the read_auth.
+        protocol_enabled : bool | None
+            Whether the JSON API is enabled.
+        read_enable : bool | None
+            Whether the read-only part is enabled, with its own credentials.
+        write_enable : bool | None
+            Whether the read-write part is enabled, independently of the read-only part.
+        read_auth : tuple[str, str] | None
+            (username, password) of the read-only part.
+        write_auth : tuple[str, str] | None
+            (username, password) of the read-write part.
 
-        Returns
-        -------
-            Bool representing the success of the operation.
+        Raises
+        ------
+        InvalidParameterValueError
+            On firmware 2.x to 4.x, protocol_enabled is None.
+        CommunicationError
+            The device returned no configuration; nothing is sent (5.x).
         """
         pass
 
     @abstractmethod
     def get_json(self, json_auth: tuple[str, str]) -> dict[str, Any]:
         """
-        Gets the JSON information from the device. This contains full information about the device.
+        Reads the device's status through the JSON API, on firmware older than 5.1.0.
 
         Parameters
         ----------
-        json_auth: tuple
-            Authentication pair tuple
+        json_auth : tuple[str, str]
+            (username, password) of the JSON API's read-only or read-write part.
 
         Returns
         -------
-            JSON containing the device information and related values.
+        dict[str, Any]
+            The device's status as the JSON API gives it.
+
+        Raises
+        ------
+        ProtocolNotEnabled
+            The JSON API is disabled.
+        requests.RequestException
+            The device answered with an error, such as for refused credentials, or didn't answer.
+        NotImplementedError
+            On firmware 5.1.0 and newer: the library doesn't read their JSON API yet.
         """
         pass
 
@@ -1828,11 +2101,12 @@ class NETIODevice(ABC):
     @abstractmethod
     def get_netio_push_api_state(self) -> dict[str, Any]:
         """
-        Gets the state and settings of the M2M Netio Push protocol currently set on the device.
+        Gets Netio Push's settings.
 
         Returns
         -------
-
+        dict[str, Any]
+            Netio Push's settings in the device's own form; before firmware 5.4.0 without the push format.
         """
         pass
 
@@ -1846,36 +2120,45 @@ class NETIODevice(ABC):
         period: int | None = None,
     ) -> None:
         """
-        Sets the state and settings of the M2M Netio Push protocol currently set on the device.
+        Sets Netio Push's settings. None keeps the value the device has; firmware 2.x to 4.x needs protocol_enabled.
+        The device executes the receiver's reply as JSON API commands, also with the JSON API disabled.
+
+        The device sends its status to the URL every period and, from firmware 5.4.0, when an output's current moves
+        by more than delta; before 5.4.0 it pushes on its period only, and always as JSON. Firmware 5.3.3 doesn't
+        handle a receiver that refuses the push or doesn't answer: keep it up while Netio Push is enabled.
 
         Parameters
         ----------
-        protocol_enabled : bool
-            Whether the protocol should be enabled or disabled. If None, keeps the setting already set on the device.
-        url : str
-            On what URL should the protocol push its messages. If None, keeps the setting already set on the device.
-        push_protocol : PushProtocol | str
-            Which format should the push protocol use, PushProtocol.JSON or XML, or the name in lower or upper case.
-            If None, the format is not sent and the device keeps its current one.
-        delta : int
-            The current delta for auto push. If None, keeps the setting already set on the device.
-        period : int
-            Push period in seconds. If None, keeps the setting already set on the device.
+        protocol_enabled : bool | None
+            Whether Netio Push is enabled.
+        url : str | None
+            Where the device pushes to, at most 64 characters with any credentials in it.
+        push_protocol : PushProtocol | str | None
+            The format, PushProtocol.JSON or XML, or the name in lower or upper case; firmware 5.4.0 and newer use
+            it. None doesn't send the format, and the device keeps its own.
+        delta : int | None
+            The change of an output's current, in mA, that makes the device push (5.4.0 and newer).
+        period : int | None
+            The push period in seconds. Firmware 5.4.0 pushes at most every 10 s, also with a shorter period.
 
-        Returns
-        -------
-
+        Raises
+        ------
+        InvalidParameterValueError
+            push_protocol isn't one of PushProtocol (5.x). On firmware 2.x to 4.x, protocol_enabled is None.
+        CommunicationError
+            The device returned no configuration; nothing is sent (5.x).
         """
         pass
 
     @abstractmethod
     def get_snmp_api_state(self) -> dict[str, Any]:
         """
-        Gets the state and settings of the M2M SNMP protocol currently set on the device.
+        Gets the SNMP settings.
 
         Returns
         -------
-
+        dict[str, Any]
+            The SNMP settings in the device's own form.
         """
 
     @abstractmethod
@@ -1893,7 +2176,7 @@ class NETIODevice(ABC):
         priv_protocol: str | None = None,
         priv_key: str | None = None,
     ) -> None:
-        # TODO: Finish SNMP before 0.1.0
+        """Sends the SNMP settings of one version, for protocols.snmp.set_v1_2_state() and set_v3_state()."""
         pass
 
     @abstractmethod
@@ -1905,26 +2188,30 @@ class NETIODevice(ABC):
         community_write: str | None = None,
     ) -> None:
         """
-        Sets the state and settings of the M2M SNMP v1,2c protocol currently set on the device. Enabling this,
-        disables the v3 version of SNMP if it's active. Disabling SNMP requires a device restart.
+        Sets SNMP to version 1 and 2c, with its settings. None keeps the value the device has; firmware 2.x to 4.x
+        needs protocol_enabled.
+
+        Every call switches the device to these versions, also from version 3. The settings take effect after the
+        device's next restart. Disabling SNMP restarts the device, and the method doesn't wait for it.
+
         Parameters
         ----------
-        protocol_enabled : bool
-            Whether the protocol should be enabled or disabled. If disabling the protocol the device will restart.
-            If None, keeps the setting already set on the device.
-        location : str
-            The location of the SNMP v1,2c protocol to set on the device. If None, keeps the setting already set on the
-            device.
-        community_read : str
-            The community read of the SNMP v1,2c protocol to set on the device. If None, keeps the setting already set
-            on the device.
-        community_write : str
-            The community write of the SNMP v1,2c protocol to set on the device. If None, keeps the setting already set
-            on the device.
+        protocol_enabled : bool | None
+            Whether SNMP is enabled.
+        location : str | None
+            The device's location, as SNMP reports it. Needed on a device that has never saved its SNMP settings, and
+            always on 5.1.x, which doesn't report it: None raises KeyError there.
+        community_read : str | None
+            The read community.
+        community_write : str | None
+            The write community.
 
-        Returns
-        -------
-
+        Raises
+        ------
+        InvalidParameterValueError
+            On firmware 2.x to 4.x, protocol_enabled is None.
+        CommunicationError
+            The device returned no configuration; nothing is sent (5.x).
         """
 
     @abstractmethod
@@ -1940,58 +2227,69 @@ class NETIODevice(ABC):
         priv_key: str | None = None,
     ) -> None:
         """
-        Sets the state and settings of the M2M SNMP v3 protocol currently set on the device. Enabling this will
-        disable the v1,2c version of the protocol if it's active. Disabling SNMP requires a device restart.
+        Sets SNMP to version 3, with its settings. None keeps the value the device has; firmware 2.x to 4.x needs
+        protocol_enabled.
+
+        Every call switches the device to version 3, also from versions 1 and 2c. The settings take effect after the
+        device's next restart. Disabling SNMP restarts the device, and the method doesn't wait for it. On 5.x the
+        authentication and privacy settings are sent at every security level; on firmware 2.x to 4.x only those the
+        level uses.
+
         Parameters
         ----------
-        protocol_enabled : bool
-            Whether the protocol should be enabled or disabled. If disabling the protocol, the device will restart.
-            If None, keeps the setting already set on the device.
-        location : str
-            The location of the SNMP v3 protocol, if None, keeps the setting already set on the device.
-        security_name : str
-            The security name of the SNMP v3 protocol, if None, keeps the setting already set on the device.
-        security_level : SnmpSecurityLevel | str
-            The security level of the SNMP v3, SnmpSecurityLevel.AUTH_PRIV, AUTH_NO_PRIV or NO_AUTH_NO_PRIV
-            ("authPriv", "authNoPriv" or "noAuthNoPriv"), if None, keeps the setting already set on the device.
-        auth_protocol : SnmpAuthProtocol | str
-            The authentication protocol of the SNMP v3, SnmpAuthProtocol.MD5 or SHA, if None, keeps the setting
-            already set on the device. If the security level is "noAuthNoPriv" this setting will not be set.
-        auth_key : str
-            The authentication key of the SNMP v3, if None, keeps the setting already set on the device. If the security
-            level is "noAuthNoPriv" this setting will not be set.
-        priv_protocol : SnmpPrivProtocol | str
-            The private protocol of the SNMP v3, SnmpPrivProtocol.AES or DES, if None, keeps the setting already
-            set on the device. If the security level is "noAuthNoPriv" or "authNoPriv" this setting will not be set.
-        priv_key : str
-            The private key of the SNMP v3, if None, keeps the setting already set on the device. If the security
-            level is "noAuthNoPriv" or "authNoPriv" this setting will not be set.
+        protocol_enabled : bool | None
+            Whether SNMP is enabled.
+        location : str | None
+            The device's location, as SNMP reports it. Needed on a device that has never saved its SNMP settings, and
+            always on 5.1.x, which doesn't report it: None raises KeyError there.
+        security_name : str | None
+            The user name of SNMP version 3.
+        security_level : SnmpSecurityLevel | str | None
+            SnmpSecurityLevel.AUTH_PRIV, AUTH_NO_PRIV or NO_AUTH_NO_PRIV, or the value as a string ("authPriv",
+            "authNoPriv" or "noAuthNoPriv").
+        auth_protocol : SnmpAuthProtocol | str | None
+            The authentication protocol, SnmpAuthProtocol.MD5 or SHA, or the value as a string. Firmware before 5.4.0
+            authenticates with SHA also when MD5 is set.
+        auth_key : str | None
+            The authentication key.
+        priv_protocol : SnmpPrivProtocol | str | None
+            The privacy (encryption) protocol, SnmpPrivProtocol.AES or DES, or the value as a string.
+        priv_key : str | None
+            The privacy key.
 
-        Returns
-        -------
+        Raises
+        ------
+        InvalidParameterValueError
+            The security level or a protocol isn't one of its choices (5.x). On firmware 2.x to 4.x,
+            protocol_enabled is None.
+        CommunicationError
+            The device returned no configuration; nothing is sent (5.x).
         """
 
     @abstractmethod
     def netio_push_api_push_now(self) -> None:
         """
-        Manually use the push protocol if enabled.
+        Makes the device push its status now (firmware 2.x to 4.x).
 
         Raises
         ------
+        ProtocolNotEnabled
+            Netio Push is disabled.
         FeatureNotSupported
-            On firmware 5.1.0 and newer, which can't push on demand. It pushes on its period and when the current
-            changes.
+            On firmware 5.1.0 and newer, which can't push on demand. It pushes on its period, and from 5.4.0 also
+            when an output's current changes.
         """
         pass
 
     @abstractmethod
     def get_telnet_api_state(self) -> dict[str, Any]:
         """
-        Gets the state and settings of the telnet M2M protocol currently set on the device.
+        Gets the Telnet API's settings.
 
         Returns
         -------
-            JSON object containing the current state of the telnet M2M protocol.
+        dict[str, Any]
+            The Telnet API's settings in the device's own form.
         """
         pass
 
@@ -2006,30 +2304,30 @@ class NETIODevice(ABC):
         write_auth: tuple[str, str] | None = None,
     ) -> None:
         """
-        Sets the state and settings of the telnet M2M protocol currently set on the device.
+        Sets the Telnet API's settings. None keeps the value the device has; firmware 2.x to 4.x needs
+        protocol_enabled.
 
         Parameters
         ----------
-        protocol_enabled : bool
-            Whether the protocol should be enabled or disabled. If None, keeps the settings already on device.
-        port: int
-            The port on which the protocol will communicate. If None, keeps the settins already on device.
-        read_enabled : bool
-            Whether the read only portion of the protocol should be enabled or disabled. If None, keeps the settins
-            already on device.
-        read_auth : Tuple[str, str]
-            Authentication pair tuple for read only in the format ("username", "password") If None, keeps the settins
-            already on device.
-        write_enabled: bool
-            Whether the write only portion of the protocol should be enabled or disabled. If None, keeps the settins
-            already on device.
-        write_auth : Tuple[str, str]
-            Authentication pair tuple for write only in the format ("username", "password") If None,
-            keeps the settins already on device.
+        protocol_enabled : bool | None
+            Whether the Telnet API is enabled.
+        port : int | None
+            The port the API listens on.
+        read_enabled : bool | None
+            Whether the read-only part is enabled.
+        read_auth : tuple[str, str] | None
+            (username, password) of the read-only part.
+        write_enabled : bool | None
+            Whether the read-write part is enabled.
+        write_auth : tuple[str, str] | None
+            (username, password) of the read-write part.
 
-        Returns
-        -------
-
+        Raises
+        ------
+        InvalidParameterValueError
+            On firmware 2.x to 4.x, protocol_enabled is None.
+        CommunicationError
+            The device returned no configuration; nothing is sent (5.x).
         """
         pass
 
@@ -2037,11 +2335,12 @@ class NETIODevice(ABC):
     @abstractmethod
     def get_xml_api_state(self) -> dict[str, Any]:
         """
-        Get the XML M2M API state of the device.
+        Gets the XML API's settings.
 
         Returns
         -------
-            JSON object containing the XML API information.
+        dict[str, Any]
+            The XML API's settings in the device's own form.
         """
         pass
 
@@ -2055,43 +2354,56 @@ class NETIODevice(ABC):
         write_auth: tuple[str, str] | None = None,
     ) -> None:
         """
-        Function for configuring the XML M2M on the device. Any argument left as None keeps the value currently
-        configured on the device.
+        Sets the XML API's settings. None keeps the value the device has on 5.x; firmware 2.x to 4.x needs every
+        argument.
 
         Parameters
         ----------
-        protocol_enabled: bool
-            Toggle of the enabled protocol. Not that if any other protocols are enabled, this one is to take precedence.
-        read_enable: bool
-            Enable Read-Only portion of the API. This uses a different authentication from the Read-Write permissions.
-        write_enable: bool
-            Enable Read-Write portion of the API. Can be enabled regardless of Read-Only.
-        read_auth: tuple[str, str]
-            A tuple of the authentication pair for the Read-Only portion of the API. This does not have to be same as
-            the write_auth.
-        write_auth: tuple[str, str]
-            A tuple of the authentication pair for the Read-Write portion of the API. This does not have to be same as
-            the read_auth.
+        protocol_enabled : bool | None
+            Whether the XML API is enabled.
+        read_enable : bool | None
+            Whether the read-only part is enabled, with its own credentials.
+        write_enable : bool | None
+            Whether the read-write part is enabled, independently of the read-only part.
+        read_auth : tuple[str, str] | None
+            (username, password) of the read-only part.
+        write_auth : tuple[str, str] | None
+            (username, password) of the read-write part.
 
-        Returns
-        -------
-            Bool representing the success of the operation.
+        Raises
+        ------
+        InvalidParameterValueError
+            On firmware 2.x to 4.x, an argument is None.
+        CommunicationError
+            The device returned no configuration; nothing is sent (5.x).
         """
         pass
 
     @abstractmethod
     def get_xml(self, xml_auth: tuple[str, str]) -> Element:
         """
-        Gets the XML information from the device. This contains full information about the device.
+        Reads the device's status through the XML API, on firmware older than 5.1.0.
 
         Parameters
         ----------
-        xml_auth: tuple
-            Authentication pair tuple
+        xml_auth : tuple[str, str]
+            (username, password) of the XML API's read-only or read-write part.
 
         Returns
         -------
-            XML as ElementTree containing the device information and related values.
+        Element
+            The root element of the device's status as the XML API gives it.
+
+        Raises
+        ------
+        ProtocolNotEnabled
+            The XML API is disabled.
+        CommunicationError
+            The device answered with an error, such as for refused credentials.
+        requests.RequestException
+            The device didn't answer.
+        NotImplementedError
+            On firmware 5.1.0 and newer: the library doesn't read their XML API yet.
         """
         pass
 
@@ -2102,67 +2414,78 @@ class NETIODevice(ABC):
     @abstractmethod
     def get_rules(self) -> list[dict[str, Any]]:
         """
-        Gets the list of all rules on the device and their configuration.
+        Lists the rules, enabled or disabled.
 
         Returns
         -------
-            A list of all rules, enabled or disabled on the device in JSON format.
+        list[dict[str, Any]]
+            One dict per rule; on 5.x its name and enabled. rules.get() gives a rule's configuration.
         """
         pass
 
     @abstractmethod
     def get_enabled_rules(self) -> list[dict[str, Any]]:
         """
-        Gets the list of all enabled rules on the device and their configuration.
+        Lists the enabled rules.
 
         Returns
         -------
-            A list of all enabled rules on the device in JSON formate.
+        list[dict[str, Any]]
+            The enabled rules, as rules.get_all() lists them.
         """
         pass
 
     @abstractmethod
     def get_disabled_rules(self) -> list[dict[str, Any]]:
         """
-        Gets the list of all disabled rules on the device and their configuration.
+        Lists the disabled rules.
 
         Returns
         -------
-            A list of all disabled rules on the device in JSON format.
+        list[dict[str, Any]]
+            The disabled rules, as rules.get_all() lists them.
         """
         pass
 
     @abstractmethod
     def get_rule_by_name(self, rule_name: str) -> dict[str, Any]:
         """
-        Gets a rule based on its name.
+        Gets a rule by its name.
 
         Parameters
         ----------
         rule_name : str
-            The name of the rule to fetch.
+            The name of the rule.
 
         Returns
         -------
-            The rule's "name", "enabled" and "config", the config parsed into a dict.
+        dict[str, Any]
+            On 5.x the rule's name, enabled and config, the config parsed into a dict; on firmware 2.x to 4.x the
+            rule as rules.get_all() lists it.
+
+        Raises
+        ------
+        ElementNotFound
+            There is no rule of that name.
         """
         pass
 
     @abstractmethod
     def create_rule(self, enable: bool, name: str, config: dict[str, Any]) -> None:
         """
-        Creates a rule on the device. Raises ElementAlreadyExists if a rule of the given name is already present.
+        Creates a rule. Returns once the device lists it, at least BLOCK_CREATE_SETTLE (1) second after the device's
+        answer.
 
         Parameters
         ----------
         enable : bool
             Whether the rule is enabled once it's created.
         name : str
-            Name of the rule to create, 1 to 15 characters without "/".
+            The rule's name, 1 to 15 bytes as UTF-8 (15 ASCII characters) without "/".
         config : dict[str, Any]
             The rule's configuration with its "conditions", "filters" and "actions", in the format of the "config" that
-            get_rule_by_name() returns. "conditions" and "actions" are required, and the config takes at most 1024
-            bytes as JSON.
+            rules.get() returns. "conditions" and "actions" are required, and the config takes at most 1024 bytes as
+            JSON.
 
         Raises
         ------
@@ -2171,8 +2494,7 @@ class NETIODevice(ABC):
         InvalidParameterValueError
             enable isn't a bool, the name or the config is outside the limits above.
         CommunicationError
-            The device doesn't give the new rule within 5 s. The method returns once it does,
-            at least 1 s after the device's answer.
+            The device didn't list the new rule within BLOCK_LISTED_TIMEOUT (5) seconds.
         """
         pass
 
@@ -2186,112 +2508,113 @@ class NETIODevice(ABC):
         ----------
         name : str
             The name of the rule.
-        enabled : bool, optional
+        enabled : bool | None
             Whether the rule is enabled.
-        config : dict[str, Any], optional
-            The rule's configuration, as for create_rule().
+        config : dict[str, Any] | None
+            The rule's configuration, as for rules.create().
 
         Raises
         ------
         ElementNotFound
             There is no rule of that name.
         InvalidParameterValueError
-            enabled isn't a bool, or config is outside the limits of create_rule().
+            enabled isn't a bool, or config is outside the limits of rules.create().
         """
         pass
 
     @abstractmethod
     def delete_rule_by_name(self, name: str) -> None:
         """
-        Deletes a rule from the device given its name. Raises ElementNotFound if the rule isn't found.
+        Deletes a rule by its name. The firmware up to 5.4.0 doesn't handle a delete within about 10 s of the rule's
+        last change or action, or of another delete.
 
         Parameters
         ----------
         name : str
-            The name of the rule to delete.
+            The name of the rule.
 
-        Returns
-        -------
-
+        Raises
+        ------
+        ElementNotFound
+            There is no rule of that name.
         """
         pass
 
     @abstractmethod
     def get_watchdogs(self) -> list[dict[str, Any]]:
         """
-        Gets the list of all watchdogs, enabled or disabled on the device.
+        Lists the watchdogs, enabled or disabled.
 
         Returns
         -------
-            List of all watchdogs, enabled or disabled on the device in JSON format.
+        list[dict[str, Any]]
+            One dict per watchdog; on 5.x its name and enabled. watchdogs.get() gives a watchdog's configuration.
         """
         pass
 
     @abstractmethod
     def get_enabled_watchdogs(self) -> list[dict[str, Any]]:
         """
-        Gets all enabled watchdogs  on the device.
+        Lists the enabled watchdogs.
 
         Returns
         -------
-            List of all enabled watchdogs on the device in JSON format.
+        list[dict[str, Any]]
+            The enabled watchdogs, as watchdogs.get_all() lists them.
         """
         pass
 
     @abstractmethod
     def get_disabled_watchdogs(self) -> list[dict[str, Any]]:
         """
-        Gets all disabled watchdogs on the device.
+        Lists the disabled watchdogs.
 
         Returns
         -------
-            List of all disabled watchdogs on the device in JSON format.
+        list[dict[str, Any]]
+            The disabled watchdogs, as watchdogs.get_all() lists them.
         """
         pass
 
     @abstractmethod
     def get_watchdog_by_name(self, watchdog_name: str) -> dict[str, Any]:
         """
-        Gets a watchdog based on its name.
+        Gets a watchdog by its name.
 
         Parameters
         ----------
         watchdog_name : str
-            The name of the watchdog to fetch.
+            The name of the watchdog.
 
         Returns
         -------
-            The watchdog's "name", "enabled" and "config", the config parsed into a dict.
-        """
-        pass
+        dict[str, Any]
+            On 5.x the watchdog's name, enabled and config, the config parsed into a dict; on firmware 2.x to 4.x the
+            watchdog as watchdogs.get_all() lists it.
 
-    @abstractmethod
-    def get_schedules(self) -> list[dict[str, Any]]:
-        """
-        Gets the list of all the schedules available on the device.
-
-        Returns
-        -------
-            Returns a list of all schedules on the device in JSON format.
+        Raises
+        ------
+        ElementNotFound
+            There is no watchdog of that name.
         """
         pass
 
     @abstractmethod
     def create_watchdog(self, enable: bool, name: str, config: dict[str, Any]) -> None:
         """
-        Creates a watchdog on the device. Raises ElementAlreadyExists if a watchdog of the given name is already
-        present.
+        Creates a watchdog. Returns once the device lists it, at least BLOCK_CREATE_SETTLE (1) second after the
+        device's answer.
 
         Parameters
         ----------
         enable : bool
             Whether the watchdog is enabled once it's created.
         name : str
-            Name of the watchdog to create, 1 to 15 characters without "/".
+            The watchdog's name, 1 to 15 bytes as UTF-8 (15 ASCII characters) without "/".
         config : dict[str, Any]
             The watchdog's configuration, such as "target", "pingInterval", "timeout" and "maxRestarts", in the format
-            of the "config" that get_watchdog_by_name() returns. "target", "pingInterval", "maxTimeouts",
-            "timeToReboot" and "maxRestarts" are required, and the config takes at most 1024 bytes as JSON.
+            of the "config" that watchdogs.get() returns. "target", "pingInterval", "maxTimeouts", "timeToReboot" and
+            "maxRestarts" are required, and the config takes at most 1024 bytes as JSON.
 
         Raises
         ------
@@ -2300,8 +2623,7 @@ class NETIODevice(ABC):
         InvalidParameterValueError
             enable isn't a bool, the name or the config is outside the limits above.
         CommunicationError
-            The device doesn't give the new watchdog within 5 s. The method returns once it does,
-            at least 1 s after the device's answer.
+            The device didn't list the new watchdog within BLOCK_LISTED_TIMEOUT (5) seconds.
         """
         pass
 
@@ -2315,44 +2637,63 @@ class NETIODevice(ABC):
         ----------
         name : str
             The name of the watchdog.
-        enabled : bool, optional
+        enabled : bool | None
             Whether the watchdog is enabled.
-        config : dict[str, Any], optional
-            The watchdog's configuration, as for create_watchdog().
+        config : dict[str, Any] | None
+            The watchdog's configuration, as for watchdogs.create().
 
         Raises
         ------
         ElementNotFound
             There is no watchdog of that name.
         InvalidParameterValueError
-            enabled isn't a bool, or config is outside the limits of create_watchdog().
+            enabled isn't a bool, or config is outside the limits of watchdogs.create().
         """
         pass
 
     @abstractmethod
     def delete_watchdog_by_name(self, name: str) -> None:
         """
-        Deletes a watchdog from the device given its name. Raises ElementNotFound if the watchdog isn't found.
+        Deletes a watchdog by its name. The firmware up to 5.4.0 doesn't handle a delete within about 10 s of the
+        watchdog's last change or action, or of another delete.
 
         Parameters
         ----------
         name : str
-            The name of the watchdog to delete.
+            The name of the watchdog.
+
+        Raises
+        ------
+        ElementNotFound
+            There is no watchdog of that name.
+        """
+        pass
+
+    @abstractmethod
+    def get_schedules(self) -> list[dict[str, Any]]:
+        """
+        Lists the schedules.
+
+        Returns
+        -------
+        list[dict[str, Any]]
+            One dict per schedule; on 5.x its name and id. schedules.get() gives a schedule's intervals.
         """
         pass
 
     @abstractmethod
     def create_schedule(self, name: str, intervals: list[dict[str, Any]]) -> None:
         """
-        Creates a scedulule on the device given its configuration JSON.
+        Creates a schedule. Returns once the device lists it, at least BLOCK_CREATE_SETTLE (1) second after the
+        device's answer.
 
         Parameters
         ----------
         name : str
-            Name of the schedule to create, 1 to 15 characters without "/".
-        intervals : list[dict]
-            A list of intervals where the schedule will be active, each with "from" (0 to 86399) and "to" (0 to 86400)
-            in seconds since midnight and the days "mon" to "sun" as booleans. At least one: the firmware up to 5.4.0
+            The schedule's name, 1 to 15 bytes as UTF-8 (15 ASCII characters) without "/".
+        intervals : list[dict[str, Any]]
+            The intervals in which the schedule is active, each with "from" (0 to 86399) and "to" (0 to 86400) in
+            seconds since midnight and the days "mon" to "sun" as booleans. At least one: the firmware up to 5.4.0
             doesn't handle a schedule without intervals.
 
         Raises
@@ -2362,8 +2703,7 @@ class NETIODevice(ABC):
         InvalidParameterValueError
             The name or an interval is outside the limits above.
         CommunicationError
-            The device doesn't give the new schedule within 5 s. The method returns once it does,
-            at least 1 s after the device's answer.
+            The device didn't list the new schedule within BLOCK_LISTED_TIMEOUT (5) seconds.
         """
 
     @abstractmethod
@@ -2376,8 +2716,8 @@ class NETIODevice(ABC):
         ----------
         name : str
             The name of the schedule.
-        intervals : list[dict]
-            The intervals, as for create_schedule(): "from" and "to" in seconds since midnight and the days "mon" to
+        intervals : list[dict[str, Any]]
+            The intervals, as for schedules.create(): "from" and "to" in seconds since midnight and the days "mon" to
             "sun" as booleans, at least one.
 
         Raises
@@ -2385,50 +2725,63 @@ class NETIODevice(ABC):
         ElementNotFound
             There is no schedule of that name.
         InvalidParameterValueError
-            An interval is outside the limits of create_schedule().
+            An interval is outside the limits of schedules.create().
         """
         pass
 
     @abstractmethod
     def get_schedule_by_name(self, schedule_name: str) -> dict[str, Any]:
         """
-        Gets a schedule based on its name. Raises ElementNotFound if the schedule isn't found.
+        Gets a schedule by its name.
 
         Parameters
         ----------
         schedule_name : str
-            The name of the schedule to fetch.
+            The name of the schedule.
 
         Returns
         -------
-            A JSON object containing the schedule information.
+        dict[str, Any]
+            The schedule's configuration in the device's own form, with its name and intervals.
+
+        Raises
+        ------
+        ElementNotFound
+            There is no schedule of that name.
         """
         pass
 
     @abstractmethod
     def get_schedule_id(self, schedule_name: str) -> int:
         """
-        Gets the schedule ID for a schedule based on its name. Raises ElementNotFound if schedule isn't found.
+        Gets a schedule's id by its name.
 
         Parameters
         ----------
         schedule_name : str
-            The name of the schedule to fetch.
+            The name of the schedule.
 
         Returns
         -------
-            An integer representing the schedule ID.
+        int
+            The schedule's id.
+
+        Raises
+        ------
+        ElementNotFound
+            There is no schedule of that name.
         """
         pass
 
     @abstractmethod
     def get_schedule_names(self) -> list[str]:
         """
-        Gets all the schedules available on the device.
+        Lists the schedules' names.
 
         Returns
         -------
-            A list containing only the names of the available schedules.
+        list[str]
+            The names of the schedules.
         """
         pass
 
@@ -2440,125 +2793,137 @@ class NETIODevice(ABC):
 
         Returns
         -------
-            A list of all active schedules on the device in JSON format, as get_schedules() gives them.
+        list[dict[str, Any]]
+            The active schedules, as schedules.get_all() lists them.
         """
         pass
 
     @abstractmethod
     def delete_schedule(self, schedule_id: int) -> None:
         """
-        Deletes a schedule from the device.
+        Deletes a schedule by its id.
 
         Parameters
         ----------
         schedule_id : int
-            The schedule ID to delete.
+            The id of the schedule.
 
-        Returns
-        -------
+        Raises
+        ------
+        ElementNotFound
+            There is no schedule with this id.
         """
         pass
 
     @abstractmethod
     def delete_schedule_by_name(self, schedule_name: str) -> None:
         """
-        Deletes a schedule from the device given its name.
+        Deletes a schedule by its name.
 
         Parameters
         ----------
         schedule_name : str
-            The name of the schedule to delete. Raises ElementNotFound if schedule isn't found.
+            The name of the schedule.
 
-        Returns
-        -------
+        Raises
+        ------
+        ElementNotFound
+            There is no schedule of that name.
         """
 
     @abstractmethod
     def get_system_log(self) -> list[dict[str, Any]]:
         """
-        Gets the system log of the device.
+        Gets the device's log.
 
         Returns
         -------
         list[dict[str, Any]]
-            A list of JSON objects, where each dictionary contains details of a single system log entry. In the
-            format of {"timestamp": "x", "type": "y", "message": "z"}
+            One dict per entry: {"timestamp": ..., "type": ..., "message": ...}.
         """
         pass
 
     @abstractmethod
     def clear_system_log(self) -> None:
         """
-        Clears the system log of the device.
-        Returns
-        -------
+        Clears the device's log.
         """
         pass
 
     @abstractmethod
     def get_pabs(self) -> list[dict[str, Any]]:
         """
-        Gets the list of PABs, enabled or disabled on the device.
+        Lists the PABs, enabled or disabled.
+
         Returns
         -------
-            A list of JSON objects, where each dictionary contains details of a single PAB entry from the device.
+        list[dict[str, Any]]
+            One dict per PAB; on 5.x its name and enabled. pabs.get() gives a PAB's configuration.
         """
         pass
 
     @abstractmethod
     def get_pab_by_name(self, pab_name: str) -> dict[str, Any]:
         """
-        Gets a PAB and its configuration based on its name. Raises ElementNotFound if the PAB isn't found.
+        Gets a PAB by its name.
 
         Parameters
         ----------
         pab_name : str
-            The name of the PAB to fetch.
+            The name of the PAB.
 
         Returns
         -------
-            A JSON object containing the PAB information.
+        dict[str, Any]
+            On 5.x the PAB's name, enabled and config, the config parsed into a dict; on firmware 2.x to 4.x the
+            PAB as pabs.get_all() lists it.
+
+        Raises
+        ------
+        ElementNotFound
+            There is no PAB of that name.
         """
         pass
 
     @abstractmethod
     def get_enabled_pabs(self) -> list[dict[str, Any]]:
         """
-        Gets the list of enabled PABs on the device.
+        Lists the enabled PABs.
 
         Returns
         -------
-            A list of JSON objects, where each dictionary contains details of a single enabled PAB entry from the
-            device.
+        list[dict[str, Any]]
+            The enabled PABs, as pabs.get_all() lists them.
         """
         pass
 
     @abstractmethod
     def get_disabled_pabs(self) -> list[dict[str, Any]]:
         """
-        Gets the list of disabled PABs on the device.
+        Lists the disabled PABs.
 
         Returns
         -------
-            A list of JSON objects, where each dictionary contains details of a single disabled PAB entry from the
-            device.
+        list[dict[str, Any]]
+            The disabled PABs, as pabs.get_all() lists them.
         """
         pass
 
     @abstractmethod
     def create_pab(self, enable: bool, name: str, config: dict[str, Any]) -> None:
         """
-        Creates a PAB on the device. Raises ElementAlreadyExists if a PAB of the given name is already present.
+        Creates a PAB. Returns once the device lists it, at least BLOCK_CREATE_SETTLE (1) second after the device's
+        answer.
 
         Parameters
         ----------
         enable : bool
             Whether the PAB is enabled once it's created.
         name : str
-            Name of the PAB to create, 1 to 15 characters without "/".
+            The PAB's name, 1 to 15 bytes as UTF-8 (15 ASCII characters) without "/".
         config : dict[str, Any]
             The PAB's configuration, such as "type", "source", "lowerBound" and "upperBound", in the format of the
-            "config" that get_pab_by_name() returns. "type" is "RANGE", "ZONES" or "DAYLIGHT"; RANGE needs "source",
+            "config" that pabs.get() returns. "type" is "RANGE", "ZONES" or "DAYLIGHT"; RANGE needs "source",
             "lowerBound", "upperBound" and "timeHysteresis", ZONES "source", "thresholds" and "timeHysteresis". The
             config takes at most 1024 bytes as JSON.
 
@@ -2569,8 +2934,9 @@ class NETIODevice(ABC):
         InvalidParameterValueError
             enable isn't a bool, the name or the config is outside the limits above.
         CommunicationError
-            The device doesn't give the new PAB within 5 s. The method returns once it does,
-            at least 1 s after the device's answer.
+            The device didn't list the new PAB within BLOCK_LISTED_TIMEOUT (5) seconds. A source the device doesn't
+            have raises it too; firmware 5.4.0 stores such a PAB anyway and lists it after the next restart, unless
+            another PAB change comes first.
         """
         pass
 
@@ -2578,39 +2944,42 @@ class NETIODevice(ABC):
     def set_pab(self, name: str, enabled: bool | None = None, config: dict[str, Any] | None = None) -> None:
         """
         Changes an existing PAB: enables or disables it, or replaces its configuration. None keeps the value the
-        device has. A PAB can't be renamed.
+        device has. A PAB can't be renamed, and the firmware up to 5.4.0 doesn't handle a change of its "source": delete
+        the PAB and create it again instead.
 
         Parameters
         ----------
         name : str
             The name of the PAB.
-        enabled : bool, optional
+        enabled : bool | None
             Whether the PAB is enabled.
-        config : dict[str, Any], optional
-            The PAB's configuration, as for create_pab().
+        config : dict[str, Any] | None
+            The PAB's configuration, as for pabs.create().
 
         Raises
         ------
         ElementNotFound
             There is no PAB of that name.
         InvalidParameterValueError
-            enabled isn't a bool, or config is outside the limits of create_pab().
+            enabled isn't a bool, or config is outside the limits of pabs.create().
         """
         pass
 
     @abstractmethod
     def delete_pab_by_name(self, pab_name: str) -> None:
         """
-        Deletes a PAB from the device given its name. Raises ElementNotFound if the PAB isn't found.
+        Deletes a PAB by its name. The firmware up to 5.4.0 doesn't handle a delete within about 10 s of the PAB's last
+        change, or of another delete.
 
         Parameters
         ----------
         pab_name : str
-            The name of the PAB to delete.
+            The name of the PAB.
 
-        Returns
-        -------
-
+        Raises
+        ------
+        ElementNotFound
+            There is no PAB of that name.
         """
         pass
 
@@ -2618,11 +2987,11 @@ class NETIODevice(ABC):
     def upload_https_private_key(self, keyfile: str) -> None:
         """
         Uploads the private key of the device's HTTPS server, a PEM file. Upload the matching certificate with
-        upload_https_certificate as well.
+        network.upload_https_certificate() as well.
 
         The device reads its HTTPS key and certificate only when the HTTPS server starts, at boot. Restart the device
-        after uploading both, for example with system_reset(). Until then an HTTPS server that is already running keeps
-        the old key and certificate.
+        after uploading both, with system.reset() on firmware 5.2.0 and newer. Until then an HTTPS server that is
+        already running keeps the old key and certificate.
 
         Parameters
         ----------
@@ -2632,9 +3001,10 @@ class NETIODevice(ABC):
         Raises
         ------
         FeatureNotSupported
-            The device runs firmware older than 5.0.0.
+            On firmware older than 5.1.0.
         InvalidParameterValueError
-            The file is empty, larger than 8192 bytes, or doesn't hold one unencrypted private key as PEM. Nothing is sent.
+            The file is empty, larger than 8192 bytes, or doesn't hold one unencrypted private key as PEM. Nothing is
+            sent.
         """
         pass
 
@@ -2642,11 +3012,11 @@ class NETIODevice(ABC):
     def upload_https_certificate(self, certfile: str) -> None:
         """
         Uploads the certificate of the device's HTTPS server, a PEM file. It has to match the private key uploaded with
-        upload_https_private_key.
+        network.upload_https_private_key().
 
         The device reads its HTTPS key and certificate only when the HTTPS server starts, at boot. Restart the device
-        after uploading both, for example with system_reset(). Until then an HTTPS server that is already running keeps
-        the old key and certificate.
+        after uploading both, with system.reset() on firmware 5.2.0 and newer. Until then an HTTPS server that is
+        already running keeps the old key and certificate.
 
         Parameters
         ----------
@@ -2656,7 +3026,7 @@ class NETIODevice(ABC):
         Raises
         ------
         FeatureNotSupported
-            The device runs firmware older than 5.0.0.
+            On firmware older than 5.1.0.
         InvalidParameterValueError
             The file is empty, larger than 8192 bytes, or doesn't hold certificates as PEM. Nothing is sent.
         """
@@ -2665,28 +3035,43 @@ class NETIODevice(ABC):
     @abstractmethod
     def get_version_revision(self) -> str:
         """
-        Fetches the revision of the current firmware version.
+        Gets the revision of the firmware, which identifies its build.
 
         Returns
         -------
         str
-            8-digit hash of the version revision
+            The revision, 8 hexadecimal characters such as "a744a4ec".
         """
         pass
 
     @abstractmethod
     def get_input_list(self) -> dict[str, Any]:
         """
-        Returns the device's inputs as the device sends them: {"items": [...]}, each with id, name, state, s0Counter,
-        temperature, temperatureUnit and, from firmware 5.2.0 on, humidity. Without a sensor the temperature is 999.0
-        and the humidity 999.
+        Gets the device's inputs, on an NBUS master its clients' inputs too.
+
+        Returns
+        -------
+        dict[str, Any]
+            The inputs as the device sends them: {"items": [...]}, each with id, name, state, s0Counter, temperature,
+            temperatureUnit and, from firmware 5.2.0 on, humidity. Without a sensor the temperature is 999.0 and the
+            humidity 999.
         """
         pass
 
     @abstractmethod
     def get_input_data(self, input_id: int) -> dict[str, Any]:
         """
-        Returns one input's item of get_input_list().
+        Gets one input.
+
+        Parameters
+        ----------
+        input_id : int
+            The number of the input.
+
+        Returns
+        -------
+        dict[str, Any]
+            The input's item of inputs.get_all().
 
         Raises
         ------
@@ -2698,7 +3083,14 @@ class NETIODevice(ABC):
     @abstractmethod
     def rename_input(self, input_id: int, name: str) -> None:
         """
-        Renames the input (name in get_input_data()).
+        Renames an input (name in inputs.get_data()).
+
+        Parameters
+        ----------
+        input_id : int
+            The number of the input.
+        name : str
+            The input's new name.
 
         Raises
         ------
@@ -2706,39 +3098,47 @@ class NETIODevice(ABC):
             The name isn't a string.
         InvalidSocketIndex
             The device has no input with this number.
+        CommunicationError
+            The device returned no configuration; nothing is sent (5.x).
         """
         pass
 
     @abstractmethod
     def set_input_temperature_unit(self, input_id: int, unit: TemperatureUnit) -> None:
         """
-        Sets the unit the input's temperature is reported in (temperatureUnit in get_input_data()).
+        Sets the unit the input's temperature is reported in (temperatureUnit in inputs.get_data()).
 
         Parameters
         ----------
-        input_id: int
+        input_id : int
             The number of the input.
-        unit: TemperatureUnit
-            TemperatureUnit.CELSIUS or FAHRENHEIT.
+        unit : TemperatureUnit
+            TemperatureUnit.CELSIUS or FAHRENHEIT, or the value as a string ("C" or "F").
 
         Raises
         ------
         InvalidParameterValueError
-            The unit isn't a TemperatureUnit.
+            The unit isn't one of TemperatureUnit.
         InvalidSocketIndex
             The device has no input with this number.
+        CommunicationError
+            The device returned no configuration; nothing is sent (5.x).
         """
         pass
 
-    # TODO: Review method
     @abstractmethod
     def get_system_datetime(self) -> dict[str, Any]:
         """
-        Gets current system date, time, timezone, and NTP configuration.
+        Gets the device's clock and its settings.
+
+        Returns
+        -------
+        dict[str, Any]
+            ntpEnabled, ntpServer, timezone, and time, the device's local time in seconds since the epoch; {} when the
+            device returns none.
         """
         pass
 
-    # TODO: Review method
     @abstractmethod
     def set_system_datetime(
         self,
@@ -2748,39 +3148,44 @@ class NETIODevice(ABC):
         time: int | None = None,
     ) -> None:
         """
-        Sets system date, time, timezone, and NTP configuration. Any argument left as None keeps the value
-        currently configured on the device.
+        Sets the device's clock, time zone and NTP synchronization. None keeps the value the device has, except for
+        time: the device needs a time with every change, so None sends the time read just before, which sets the
+        clock back by the time between the read and the SET.
+
+        A change of time zone takes effect after the device's next restart.
 
         Parameters
         ----------
-        ntp_enabled: bool | None
-            Whether the device synchronises its clock with an NTP server.
-        ntp_server: str | None
-            The NTP server to synchronise with, e.g. "pool.ntp.org", at most 128 characters on 5.x firmware.
-        timezone: str | None
-            The timezone name, e.g. "Europe/Prague". On 5.x firmware one of constants.TIMEZONES, from 5.3.0 also of
-            constants.TIMEZONES_SINCE_5_3: the firmware keeps another name and doesn't apply it.
-        time: int | None
-            The device time as a Unix timestamp in seconds, 0 to 4294967295 on 5.x firmware.
+        ntp_enabled : bool | None
+            Whether the device synchronizes its clock with an NTP server.
+        ntp_server : str | None
+            The NTP server to synchronize with, such as "pool.ntp.org", at most 128 characters on 5.x firmware.
+        timezone : str | None
+            The time zone's name, such as "Europe/Prague". On 5.x firmware one of constants.TIMEZONES, from 5.3.0 also
+            of constants.TIMEZONES_SINCE_5_3: the firmware keeps another name and doesn't apply it.
+        time : int | None
+            The device's local time in seconds since the epoch, 0 to 4294967295 on 5.x firmware.
 
         Raises
         ------
         InvalidParameterValueError
             A value is of the wrong type or outside these limits (5.x firmware). Nothing is read or sent.
+        CommunicationError
+            The device returned no configuration; nothing is sent (5.x).
         """
         pass
 
-    # TODO: Review method
     @abstractmethod
     def system_reset(self) -> None:
         """
-        Restarts the device and returns once it is reachable again, about 10 s later. A reset sent on a connection the
-        device had already dropped is sent again, and the restart is checked through the uptime.
+        Restarts the device, waits until it is reachable again, about 15 s after the request, and logs in again
+        with the same credentials. A reset sent on a connection the device had already dropped is sent again.
 
         Raises
         ------
         CommunicationError
-            The device didn't restart, or didn't come back.
+            The device didn't restart, or didn't come back within SYSTEM_RESET_TIMEOUT (60) seconds, longer on Wi-Fi
+            or over HTTPS.
         FeatureNotSupported
             On firmware 5.1.x, which can't be restarted over the WebSocket API. That came with 5.2.0.
         """
@@ -2789,14 +3194,17 @@ class NETIODevice(ABC):
     @abstractmethod
     def load_defaults(self) -> None:
         """
-        Resets the device to its factory default configuration, which restarts it. Afterwards the device has only the
-        user admin, with the password admin. Waits until the device is back and logs in as admin with that password;
-        the device object uses these credentials from then on. The device restarts twice: once to load the defaults,
-        and once more when it marks itself installed after getting a network address. This method returns after both.
+        Resets the device to its factory default configuration, which restarts it and resets its network settings: a
+        device on Wi-Fi drops off the network. Afterwards the device has only the user admin, with the password admin.
 
-        The network settings are reset too. A device that had a static IP address can come back at another address,
-        and logging back in then fails. The device comes back with its HTTP server on port 80 and HTTPS switched off,
-        so a device object connected over HTTPS or on another port switches to HTTP on port 80.
+        Waits until the device is back and logs in as admin with that password; the device object uses these
+        credentials from then on. The device restarts twice: once to load the defaults, and once more when it marks
+        itself installed after getting a network address. This method returns after both.
+
+        A device that had a static IP address can come back at another address,
+        and logging back in then fails; a device on Wi-Fi loses its Wi-Fi settings and stays off the network until
+        someone sets them up again. The device comes back with its HTTP server on port 80 and HTTPS switched off, so a
+        device object connected over HTTPS or on another port switches to HTTP on port 80.
 
         Raises
         ------
@@ -2805,22 +3213,25 @@ class NETIODevice(ABC):
         DeviceError
             The device refused the request for another reason.
         CommunicationError
-            The device didn't come back within LOAD_DEFAULTS_TIMEOUT seconds, or came back with its old users, so the
-            defaults weren't loaded.
+            The device didn't come back within LOAD_DEFAULTS_TIMEOUT (180) seconds, or came back with its old users,
+            so the defaults weren't loaded.
         AuthError
             The device came back but refused admin with the default password.
         """
         pass
 
-    # TODO: Review method
     @abstractmethod
     def get_ethernet_settings(self) -> dict[str, Any]:
         """
-        Gets Ethernet network interface configuration (MAC, networkMode, IP, netmask, gateway, DNS).
+        Gets the Ethernet settings.
+
+        Returns
+        -------
+        dict[str, Any]
+            mac, networkMode ("dhcp" or "static"), ip, netmask, gateway and dns; {} when the device returns none.
         """
         pass
 
-    # TODO: Review method
     @abstractmethod
     def set_ethernet_settings(
         self,
@@ -2831,50 +3242,71 @@ class NETIODevice(ABC):
         dns: str | None = None,
     ) -> None:
         """
-        Sets Ethernet network interface configuration (DHCP or static IP parameters).
-        Any argument left as None keeps the value currently configured on the device. When switching from DHCP to
-        "static", ip, netmask and gateway are required.
+        Sets the Ethernet settings, DHCP or a static address, and the device restarts on the change. None keeps the
+        value the device has; switching from DHCP to a static address needs ip, netmask and gateway.
+
+        The method sends the settings on every call and doesn't wait for the restart, and after a change of address
+        the device object can't reach the device any more.
 
         Parameters
         ----------
-        network_mode: NetworkMode | str | None
+        network_mode : NetworkMode | str | None
             NetworkMode.DHCP or STATIC, or "dhcp" or "static".
-        ip: str | None
-            The IPv4 address the device should use.
-        netmask: str | None
-            The network mask for the subnet.
-        gateway: str | None
-            Gateway IPv4 for the device.
-        dns: str | None
-            The DNS server the device will use for domain resolution.
+        ip : str | None
+            The device's IPv4 address.
+        netmask : str | None
+            The network mask.
+        gateway : str | None
+            The gateway's IPv4 address.
+        dns : str | None
+            The DNS server's address.
+
+        Raises
+        ------
+        InvalidParameterValueError
+            network_mode isn't one of NetworkMode, or ip, netmask or gateway is missing for a switch to a static
+            address.
+        CommunicationError
+            The device returned no configuration; nothing is sent (5.x).
         """
         pass
 
-    # TODO: Review method
     @abstractmethod
     def get_ethernet_status(self) -> dict[str, Any]:
         """
-        Gets Ethernet interface connection status.
+        Gets the state of the Ethernet connection.
+
+        Returns
+        -------
+        dict[str, Any]
+            The Ethernet status in the device's own form.
         """
         pass
 
-    # TODO: Review method
     @abstractmethod
     def get_wifi_status(self) -> dict[str, Any]:
         """
-        Gets Wi-Fi interface link and connection status.
+        Gets the state of the Wi-Fi connection.
+
+        Returns
+        -------
+        dict[str, Any]
+            The Wi-Fi status in the device's own form.
         """
         pass
 
-    # TODO: Review method
     @abstractmethod
     def get_server_settings(self) -> dict[str, Any]:
         """
-        Gets web server HTTP / HTTPS ports and enablement configuration.
+        Gets which web server the device runs and its ports.
+
+        Returns
+        -------
+        dict[str, Any]
+            httpEnable, httpPort, httpsEnable and httpsPort; {} when the device returns none.
         """
         pass
 
-    # TODO: Review method
     @abstractmethod
     def set_server_settings(
         self,
@@ -2884,13 +3316,17 @@ class NETIODevice(ABC):
         https_port: int | None = None,
     ) -> None:
         """
-        Sets which web server the device runs, HTTP or HTTPS, and their ports. The device runs one of them, not both:
-        enabling one disables the other. Arguments left at None keep the device's current values.
+        Sets which web server the device runs, HTTP or HTTPS, and their ports; any change restarts the device. Switch
+        to HTTPS only after uploading a key and certificate: without them the device runs no web server at all.
 
-        Any change restarts the device. This method waits until the device is back and logs in again, over HTTPS after
-        a switch to HTTPS and over HTTP after a switch back, and on the new port after a change of the port of the
-        server in use, which takes 15 to 25 seconds. The device object keeps that scheme and port (use_https, port).
-        Settings the device already has aren't sent, so they don't restart it.
+        The device runs one of the servers, not both: enabling one disables the other. Arguments left at None keep the
+        device's current values, and settings the device already has aren't sent, so they don't restart it. The key
+        and certificate go to the device with network.upload_https_private_key() and
+        network.upload_https_certificate().
+
+        This method waits until the device is back and logs in again, over HTTPS after a switch to HTTPS and over HTTP
+        after a switch back, and on the new port after a change of the port of the server in use, which takes 15 to 25
+        seconds. The device object keeps that scheme and port (use_https, port).
 
         Parameters
         ----------
@@ -2913,23 +3349,35 @@ class NETIODevice(ABC):
         DeviceError
             The device refused the change for another reason.
         CommunicationError
-            The device wasn't back within WEB_SERVER_RESTART_TIMEOUT seconds.
+            The device returned no configuration, and nothing is sent; or the device wasn't back within
+            WEB_SERVER_RESTART_TIMEOUT (60) seconds, longer on Wi-Fi or over HTTPS.
         """
         pass
 
-    # TODO: Review method
     @abstractmethod
     def get_global_measurement(self) -> dict[str, Any]:
         """
-        Gets device-wide global power measurements (voltage, frequency, total energy, power factor, etc.).
+        Gets the device's measurements of all outputs together.
+
+        Returns
+        -------
+        dict[str, Any]
+            The measurements in the device's own form, such as energy and reverseEnergy; which ones depends on the
+            device model. {} when the device returns none.
         """
         pass
 
-    # TODO: Review method
     @abstractmethod
     def get_outputs_list(self) -> list[dict[str, Any]]:
         """
-        Gets summary list of outputs with socket types, schedule associations, and status.
+        Lists the outputs with their types and schedules, on an NBUS master its clients' outputs too. Their states
+        are in outputs.get_states().
+
+        Returns
+        -------
+        list[dict[str, Any]]
+            One dict per output: id, socketType, name, scheduleId, scheduleName and scheduleOn, on 5.4.0 and newer
+            groupId as well; [] when the device returns none.
         """
         pass
 
@@ -2939,12 +3387,13 @@ class NETIODevice(ABC):
         Has the device check the NETIO update server for newer firmware, like "Check for update" in the web interface,
         and waits for the answer, which takes a few seconds. NETIO Cloud doesn't have to be enabled for it.
 
-        An answer younger than FIRMWARE_LIST_CACHE_TIME seconds (2 minutes) is reused instead of checking again, also
-        by is_update_available() and update_firmware_online(). When a check fails after an earlier one succeeded, the
-        device keeps the earlier answer, and this returns it.
+        An answer younger than FIRMWARE_LIST_CACHE_TIME (120) seconds is reused instead of checking again, also by
+        firmware.is_update_available() and firmware.update_online(). When a check fails after an earlier one
+        succeeded, the device keeps the earlier answer, and this returns it.
 
         Returns
         -------
+        list[dict[str, Any]]
             The newer firmware the server offers, each a dict with name, version, downloadUrl (including the low-level
             system), downloadUrlNoMcu (the device firmware only) and releaseNoteEn. An empty list when there is no
             newer firmware.
@@ -2952,8 +3401,8 @@ class NETIODevice(ABC):
         Raises
         ------
         CommunicationError
-            The device got no answer from the update server, none within FIRMWARE_LIST_TIMEOUT seconds, or lists an
-            offer without its version or links, which the message names (5.x firmware).
+            The device got no answer from the update server, none within FIRMWARE_LIST_TIMEOUT (60) seconds, or lists
+            an offer without its version or links, which the message names (5.x firmware).
         FeatureNotSupported
             The firmware is older than 5.1.0. There the NETIO Cloud starts online updates, and the device can't check
             for them itself.
@@ -2963,18 +3412,20 @@ class NETIODevice(ABC):
     @abstractmethod
     def is_update_available(self) -> bool:
         """
-        Has the device check the NETIO update server for newer firmware through get_firmware_updates_list(), which takes
-        a few seconds. The answer is reused for FIRMWARE_LIST_CACHE_TIME seconds, so update_firmware_online() right
+        Has the device check the NETIO update server for newer firmware through firmware.get_updates(), which takes a
+        few seconds. The answer is reused for FIRMWARE_LIST_CACHE_TIME (120) seconds, so firmware.update_online() right
         after this doesn't check again.
 
         Returns
         -------
-            True when the server offers newer firmware, which update_firmware_online() installs.
+        bool
+            True when the server offers newer firmware, which firmware.update_online() installs.
 
         Raises
         ------
         CommunicationError
-            The device got no answer from the update server, or none within FIRMWARE_LIST_TIMEOUT seconds.
+            The device got no answer from the update server, none within FIRMWARE_LIST_TIMEOUT (60) seconds, or lists
+            an offer without its version or links.
         FeatureNotSupported
             The firmware is older than 5.1.0.
         """
@@ -2986,10 +3437,12 @@ class NETIODevice(ABC):
     ) -> "NETIODevice":
         """
         Updates the device to firmware the NETIO update server offers, like "Update device firmware" in the web
-        interface, and waits until the device runs it. The device downloads the firmware itself and restarts. This
-        takes a few minutes, and the device can't be reached in between. A failed download restarts the device as well.
-        The device may try again after that restart, ONLINE_UPDATE_ATTEMPTS attempts in all; when it doesn't start
-        another attempt within ONLINE_UPDATE_RETRY_WAIT seconds, the update counts as failed.
+        interface, and waits until the device runs it. Returns the new device object, to use in place of this one.
+
+        The device downloads the firmware itself and restarts. This takes a few minutes, and the device can't be
+        reached in between. A failed download restarts the device as well. The device may try again after that
+        restart, ONLINE_UPDATE_ATTEMPTS (3) attempts in all; when it doesn't start another attempt within
+        ONLINE_UPDATE_RETRY_WAIT (60) seconds, the update counts as failed.
 
         Parameters
         ----------
@@ -2997,14 +3450,16 @@ class NETIODevice(ABC):
             Also update the low-level system (the MCU firmware), like "Update incl. low-level system" in the web
             interface.
         version : str | None
-            The version to install, such as "5.3.2", one of the versions get_firmware_updates_list() returns. Only
-            firmware the server offers is installed. None installs the newest one on offer.
+            The version to install, such as "5.3.2": the first word of a version firmware.get_updates() lists, such
+            as "5.3.2 29f4e889 (1.57)". Only firmware the server offers is installed. None installs the newest one on
+            offer.
 
         Returns
         -------
+        NETIODevice
             The device object for the updated firmware. NetioManager creates it anew, and it can be of another class
-            than this one, so use it in place of this object. When no version is requested and the server offers no
-            newer firmware, nothing is updated and this object is returned.
+            than this one. When no version is requested and the server offers no newer firmware, nothing is updated
+            and this object is returned.
 
         Raises
         ------
@@ -3012,7 +3467,8 @@ class NETIODevice(ABC):
             The server doesn't offer the requested version. Nothing is sent to start an update.
         CommunicationError
             The device didn't start the update, came back from a failed attempt and didn't start another, didn't run
-            the new firmware after its last attempt, or not within ONLINE_UPDATE_TIMEOUT seconds.
+            the new firmware after its last attempt, or not within ONLINE_UPDATE_TIMEOUT (900) seconds; or the device
+            object has no NetioManager to create the new one with, which is checked only after the update.
         FeatureNotSupported
             The firmware is older than 5.1.0. There the NETIO Cloud starts online updates, not the device.
         """
@@ -3022,17 +3478,17 @@ class NETIODevice(ABC):
     def update_firmware_incl_low_level_online(self, version: str | None = None) -> "NETIODevice":
         """
         Updates the device and its low-level system (the MCU firmware) to firmware the NETIO update server offers, like
-        "Update incl. low-level system" in the web interface. A shortcut for
-        update_firmware_online(include_low_level_system=True), see there.
+        "Update incl. low-level system" in the web interface. Returns the new device object, to use in place of this
+        one. A shortcut for firmware.update_online(include_low_level_system=True), which documents the rest.
 
         Parameters
         ----------
         version : str | None
-            The version to install, such as "5.3.2", which the server has to offer. None installs the newest one on
-            offer.
+            The version to install, as for firmware.update_online(). None installs the newest one on offer.
 
         Returns
         -------
+        NETIODevice
             The device object for the updated firmware, or this object when no version is requested and the server
             offers no newer firmware.
 
@@ -3040,21 +3496,35 @@ class NETIODevice(ABC):
         ------
         ElementNotFound
             The server doesn't offer the requested version. Nothing is sent to start an update.
+        CommunicationError
+            As for firmware.update_online().
+        FeatureNotSupported
+            The firmware is older than 5.1.0.
         """
         pass
 
-    # TODO: Review method
     @abstractmethod
     def get_system_lock(self) -> dict[str, Any]:
         """
-        Gets current system lock status (e.g. while performing cloud synchronization).
+        Gets the device's system lock, which it sets while it talks to the update server or NETIO Cloud and during a
+        firmware update. The lock is for the web interface's dialog: the device still answers other requests.
+
+        Returns
+        -------
+        dict[str, Any]
+            op ("lock" or "unlock"), and while locked the reason, such as "Communicating with cloud server", and
+            timeoutMs; {} when the device returns none.
         """
         pass
 
-    # TODO: Review method
     @abstractmethod
     def get_system_notifications(self) -> list[dict[str, Any]]:
         """
-        Gets active system notification/error messages.
+        Gets the notifications the device shows in its web interface.
+
+        Returns
+        -------
+        list[dict[str, Any]]
+            The notifications in the device's own form; empty when the device has none.
         """
         pass

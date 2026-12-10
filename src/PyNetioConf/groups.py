@@ -26,11 +26,11 @@ if TYPE_CHECKING:
     from .netio_device import NETIODevice
 
 
-# The methods of NETIODevice that have no group
+# The public methods of NETIODevice that have no group
 TOP_LEVEL = frozenset({"login", "logout", "ping"})
 
 
-# Every other public method of NETIODevice and where its group has it
+# Every other public method of NETIODevice and the group method that calls it, flat name to grouped name
 GROUPED: dict[str, str] = {
     "get_output_state": "outputs.get_state",
     "set_output": "outputs.set",
@@ -188,6 +188,8 @@ GROUPED: dict[str, str] = {
 
 
 class _Group:
+    """The base of the groups: holds the device whose methods a group calls."""
+
     def __init__(self, device: "NETIODevice") -> None:
         self._device = device
 
@@ -197,8 +199,8 @@ class OutputGroups(_Group):
 
     def get_all(self) -> list[dict[str, Any]]:
         """
-        Lists the output groups. The device has OUTPUT_GROUP_COUNT groups, 1 to OUTPUT_GROUP_COUNT; nothing creates or
-        deletes one. Experimental: output groups came with firmware 5.4.0, which isn't released yet.
+        Lists the output groups. The device has OUTPUT_GROUP_COUNT (4) groups, 1 to 4; nothing creates or deletes
+        one. Experimental: output groups came with firmware 5.4.0, which isn't released yet.
 
         Full documentation: `NETIODevice.get_output_groups`.
         """
@@ -243,7 +245,7 @@ class OutputGroups(_Group):
 
     def switch(self, group_id: int, state: bool) -> None:
         """
-        Switches an output group on or off: set_output_group_action() with ON or OFF. Experimental: output groups
+        Switches an output group on or off: outputs.groups.set_action() with ON or OFF. Experimental: output groups
         came with firmware 5.4.0, which isn't released yet.
 
         Full documentation: `NETIODevice.switch_output_group`.
@@ -262,8 +264,8 @@ class OutputGroups(_Group):
 
     def set_schedule_by_name(self, group_id: int, schedule_name: str, enabled: bool | None = None) -> None:
         """
-        Sets an output group's schedule by the schedule's name: set_output_group_schedule() with its ID. Experimental:
-        output groups came with firmware 5.4.0, which isn't released yet.
+        Sets an output group's schedule by the schedule's name: outputs.groups.set_schedule() with its id.
+        Experimental: output groups came with firmware 5.4.0, which isn't released yet.
 
         Full documentation: `NETIODevice.set_output_group_schedule_by_name`.
         """
@@ -275,7 +277,7 @@ class Cloud(_Group):
 
     def get_state(self) -> dict[str, Any]:
         """
-        Get the cloud state of the device.
+        Gets the state of NETIO Cloud on the device.
 
         Full documentation: `NETIODevice.get_cloud_state`.
         """
@@ -283,7 +285,8 @@ class Cloud(_Group):
 
     def set_state(self, state: bool) -> None:
         """
-        Set the cloud state of the device.
+        Enables or disables NETIO Cloud. After disabling a Cloud that was connected, restart the device before enabling
+        it again: firmware 5.4.0 doesn't handle the Cloud enabled again without a restart.
 
         Full documentation: `NETIODevice.set_cloud_state`.
         """
@@ -291,7 +294,8 @@ class Cloud(_Group):
 
     def set_on_premise(self, url: str) -> None:
         """
-        Set the on-premise server of the device.
+        Sets an on-premise NETIO Cloud server for the device, then waits CLOUD_ACTION_COMMUNICATION_DELAY (3) seconds,
+        about the time the device takes to contact it; it doesn't check that it did (5.x).
 
         Full documentation: `NETIODevice.set_on_premise`.
         """
@@ -299,7 +303,8 @@ class Cloud(_Group):
 
     def register(self, token: str) -> None:
         """
-        Register the device to the cloud using the provided token.
+        Registers the device to NETIO Cloud, then waits CLOUD_ACTION_COMMUNICATION_DELAY (3) seconds, about the time
+        the device takes to contact it; it doesn't check that it did (5.x).
 
         Full documentation: `NETIODevice.register_to_cloud`.
         """
@@ -307,7 +312,9 @@ class Cloud(_Group):
 
     def remove(self) -> None:
         """
-        Remove the device from NETIO Cloud, as the web interface's "Remove device" button does.
+        Removes the device from NETIO Cloud, as the web interface's "Remove device" button does. NETIO Cloud has to be
+        enabled and MQTT and Netio Push disabled, and the Cloud disabled afterwards: firmware 5.4.0 doesn't handle a
+        Cloud left enabled after a remove.
 
         Full documentation: `NETIODevice.remove_from_cloud`.
         """
@@ -319,7 +326,7 @@ class UrlApi(_Group):
 
     def get_state(self) -> dict[str, Any]:
         """
-        Get the URL API state of the device.
+        Gets the URL API's settings.
 
         Full documentation: `NETIODevice.get_urlapi_state`.
         """
@@ -329,8 +336,8 @@ class UrlApi(_Group):
         self, protocol_enabled: bool | None = None, write_enable: bool | None = None, write_password: str | None = None
     ) -> None:
         """
-        Configures the URL API protocol with the provided parameters. Any argument left as None keeps the value
-        currently configured on the device.
+        Sets the URL API's settings. None keeps the value the device has on 5.x; firmware 2.x to 4.x needs every
+        argument.
 
         Full documentation: `NETIODevice.set_urlapi_state`.
         """
@@ -342,7 +349,7 @@ class Modbus(_Group):
 
     def get_state(self) -> dict[str, Any]:
         """
-        Get the Modbus M2M API state of the device.
+        Gets the Modbus API's settings.
 
         Full documentation: `NETIODevice.get_modbus_state`.
         """
@@ -357,8 +364,8 @@ class Modbus(_Group):
         ip_to: str | None = None,
     ) -> None:
         """
-        Configures the modbus M2M protocol with the provided parameters. Any argument left as None keeps the value
-        currently configured on the device.
+        Sets the Modbus API's settings. None keeps the value the device has on 5.x; firmware 2.x to 4.x needs
+        protocol_enabled, and takes port 502 and the IP filter off for None.
 
         Full documentation: `NETIODevice.set_modbus_state`.
         """
@@ -366,11 +373,11 @@ class Modbus(_Group):
 
 
 class Mqtt(_Group):
-    """MQTT-flex."""
+    """MQTT Flex."""
 
     def get_state(self) -> dict[str, Any]:
         """
-        Gets the state of the MQTT Flex protocol currently set on the device.
+        Gets whether MQTT is enabled and its configuration.
 
         Full documentation: `NETIODevice.get_mqttflex_state`.
         """
@@ -378,7 +385,7 @@ class Mqtt(_Group):
 
     def set_state(self, state: bool | None = None, config: dict[str, Any] | None = None) -> None:
         """
-        Sets the state and if provided configuration of the MQTT Flex protocol.
+        Enables or disables MQTT and sets its configuration. None keeps what the device has.
 
         Full documentation: `NETIODevice.set_mqttflex_state`.
         """
@@ -386,8 +393,8 @@ class Mqtt(_Group):
 
     def upload_client_key(self, key: str) -> None:
         """
-        Upload a MQTT client private key to the device. On 5.x firmware raises InvalidParameterValueError, before
-        anything is sent, unless it is one unencrypted private key as PEM of at most 8192 bytes.
+        Uploads the private key of the device's MQTT client certificate, used when clientcert is true. Upload it with
+        MQTT disabled.
 
         Full documentation: `NETIODevice.upload_mqtt_client_key`.
         """
@@ -395,8 +402,7 @@ class Mqtt(_Group):
 
     def upload_client_certificate(self, cert: str) -> None:
         """
-        Uploads the MQTT client certificate to the device. On 5.x firmware raises InvalidParameterValueError,
-        before anything is sent, unless it is a certificate as PEM of at most 8192 bytes.
+        Uploads the device's MQTT client certificate, used when clientcert is true. Upload it with MQTT disabled.
 
         Full documentation: `NETIODevice.upload_mqtt_client_certificate`.
         """
@@ -404,8 +410,8 @@ class Mqtt(_Group):
 
     def upload_ca_certificate(self, ca: str) -> None:
         """
-        Uploads the root CA certificate to the device. On 5.x firmware raises InvalidParameterValueError, before
-        anything is sent, unless it is PEM text with one or more certificates of at most 8192 bytes together.
+        Uploads the CA certificate the device checks its MQTT broker against when clientcert is true. Upload it with
+        MQTT disabled.
 
         Full documentation: `NETIODevice.upload_mqtt_ca_certificate`.
         """
@@ -417,7 +423,7 @@ class JsonApi(_Group):
 
     def get_state(self) -> dict[str, Any]:
         """
-        Get the JSON M2M API state of the device.
+        Gets the JSON API's settings.
 
         Full documentation: `NETIODevice.get_json_api_state`.
         """
@@ -432,8 +438,8 @@ class JsonApi(_Group):
         write_auth: tuple[str, str] | None = None,
     ) -> None:
         """
-        Function for configuring the JSON M2M on the device. Any argument left as None keeps the value currently
-        configured on the device.
+        Sets the JSON API's settings. None keeps the value the device has; firmware 2.x to 4.x needs
+        protocol_enabled.
 
         Full documentation: `NETIODevice.set_json_api_state`.
         """
@@ -441,7 +447,7 @@ class JsonApi(_Group):
 
     def read(self, json_auth: tuple[str, str]) -> dict[str, Any]:
         """
-        Gets the JSON information from the device. This contains full information about the device.
+        Reads the device's status through the JSON API, on firmware older than 5.1.0.
 
         Full documentation: `NETIODevice.get_json`.
         """
@@ -453,7 +459,7 @@ class XmlApi(_Group):
 
     def get_state(self) -> dict[str, Any]:
         """
-        Get the XML M2M API state of the device.
+        Gets the XML API's settings.
 
         Full documentation: `NETIODevice.get_xml_api_state`.
         """
@@ -468,8 +474,8 @@ class XmlApi(_Group):
         write_auth: tuple[str, str] | None = None,
     ) -> None:
         """
-        Function for configuring the XML M2M on the device. Any argument left as None keeps the value currently
-        configured on the device.
+        Sets the XML API's settings. None keeps the value the device has on 5.x; firmware 2.x to 4.x needs every
+        argument.
 
         Full documentation: `NETIODevice.set_xml_api_state`.
         """
@@ -477,7 +483,7 @@ class XmlApi(_Group):
 
     def read(self, xml_auth: tuple[str, str]) -> Element:
         """
-        Gets the XML information from the device. This contains full information about the device.
+        Reads the device's status through the XML API, on firmware older than 5.1.0.
 
         Full documentation: `NETIODevice.get_xml`.
         """
@@ -489,7 +495,7 @@ class NetioPush(_Group):
 
     def get_state(self) -> dict[str, Any]:
         """
-        Gets the state and settings of the M2M Netio Push protocol currently set on the device.
+        Gets Netio Push's settings.
 
         Full documentation: `NETIODevice.get_netio_push_api_state`.
         """
@@ -504,7 +510,8 @@ class NetioPush(_Group):
         period: int | None = None,
     ) -> None:
         """
-        Sets the state and settings of the M2M Netio Push protocol currently set on the device.
+        Sets Netio Push's settings. None keeps the value the device has; firmware 2.x to 4.x needs protocol_enabled.
+        The device executes the receiver's reply as JSON API commands, also with the JSON API disabled.
 
         Full documentation: `NETIODevice.set_netio_push_api_state`.
         """
@@ -512,7 +519,7 @@ class NetioPush(_Group):
 
     def push_now(self) -> None:
         """
-        Manually use the push protocol if enabled.
+        Makes the device push its status now (firmware 2.x to 4.x).
 
         Full documentation: `NETIODevice.netio_push_api_push_now`.
         """
@@ -524,7 +531,7 @@ class Snmp(_Group):
 
     def get_state(self) -> dict[str, Any]:
         """
-        Gets the state and settings of the M2M SNMP protocol currently set on the device.
+        Gets the SNMP settings.
 
         Full documentation: `NETIODevice.get_snmp_api_state`.
         """
@@ -538,8 +545,8 @@ class Snmp(_Group):
         community_write: str | None = None,
     ) -> None:
         """
-        Sets the state and settings of the M2M SNMP v1,2c protocol currently set on the device. Enabling this,
-        disables the v3 version of SNMP if it's active. Disabling SNMP requires a device restart.
+        Sets SNMP to version 1 and 2c, with its settings. None keeps the value the device has; firmware 2.x to 4.x
+        needs protocol_enabled.
 
         Full documentation: `NETIODevice.set_snmp_v1_2_api_state`.
         """
@@ -557,8 +564,8 @@ class Snmp(_Group):
         priv_key: str | None = None,
     ) -> None:
         """
-        Sets the state and settings of the M2M SNMP v3 protocol currently set on the device. Enabling this will
-        disable the v1,2c version of the protocol if it's active. Disabling SNMP requires a device restart.
+        Sets SNMP to version 3, with its settings. None keeps the value the device has; firmware 2.x to 4.x needs
+        protocol_enabled.
 
         Full documentation: `NETIODevice.set_snmp_v3_api_state`.
         """
@@ -572,7 +579,7 @@ class Telnet(_Group):
 
     def get_state(self) -> dict[str, Any]:
         """
-        Gets the state and settings of the telnet M2M protocol currently set on the device.
+        Gets the Telnet API's settings.
 
         Full documentation: `NETIODevice.get_telnet_api_state`.
         """
@@ -588,7 +595,8 @@ class Telnet(_Group):
         write_auth: tuple[str, str] | None = None,
     ) -> None:
         """
-        Sets the state and settings of the telnet M2M protocol currently set on the device.
+        Sets the Telnet API's settings. None keeps the value the device has; firmware 2.x to 4.x needs
+        protocol_enabled.
 
         Full documentation: `NETIODevice.set_telnet_api_state`.
         """
@@ -605,7 +613,7 @@ class Outputs(_Group):
 
     def get_state(self, output_id: int) -> bool:
         """
-        Get the output state of the device.
+        Gets whether an output is on.
 
         Full documentation: `NETIODevice.get_output_state`.
         """
@@ -613,7 +621,7 @@ class Outputs(_Group):
 
     def set(self, output_id: int, state: bool) -> None:
         """
-        Set a state of an output given its ID and the desired state.
+        Switches an output on or off.
 
         Full documentation: `NETIODevice.set_output`.
         """
@@ -621,7 +629,7 @@ class Outputs(_Group):
 
     def set_unified(self, state: bool) -> None:
         """
-        Set all outputs to the same state, on an NBUS master its clients' outputs too.
+        Switches all outputs on or off, on an NBUS master its clients' outputs too.
 
         Full documentation: `NETIODevice.set_outputs_unified`.
         """
@@ -630,7 +638,7 @@ class Outputs(_Group):
     def set_action(self, output_id: int, action: OutputAction) -> None:
         """
         Controls an output: switches it on or off, toggles it, or switches it for its reset delay (short on, short off).
-        set_output, reset_output, short_on_output and toggle_output do the same for one action each.
+        outputs.set(), outputs.reset(), outputs.short_on() and outputs.toggle() do the same for one action each.
 
         Full documentation: `NETIODevice.set_output_action`.
         """
@@ -662,7 +670,8 @@ class Outputs(_Group):
 
     def set_reset_delay(self, output_id: int, reset_delay: int) -> None:
         """
-        Sets how long reset_output and short_on_output keep the output switched (resetDelay in get_output_data()).
+        Sets how long outputs.reset() and outputs.short_on() keep the output switched (resetDelay in
+        outputs.get_data()).
 
         Full documentation: `NETIODevice.set_output_reset_delay`.
         """
@@ -670,8 +679,8 @@ class Outputs(_Group):
 
     def set_power_up_state(self, output_id: int, state: OutputPowerUpState) -> None:
         """
-        Sets the state the output takes when the device powers up after a power loss (default in get_output_data()). A
-        restart of the device keeps the outputs as they are.
+        Sets the state the output takes when the device powers up after a power loss (default in outputs.get_data()).
+        A restart of the device keeps the outputs as they are.
 
         Full documentation: `NETIODevice.set_output_power_up_state`.
         """
@@ -679,8 +688,8 @@ class Outputs(_Group):
 
     def set_power_up_interval(self, output_id: int, power_up_interval: int) -> None:
         """
-        Sets the output's power-up interval (powerUpInterval in get_output_data(), "Output PowerUp interval" on the web
-        interface).
+        Sets the output's power-up interval (powerUpInterval in outputs.get_data(), "Output PowerUp interval" on the
+        web interface).
 
         Full documentation: `NETIODevice.set_output_power_up_interval`.
         """
@@ -688,7 +697,7 @@ class Outputs(_Group):
 
     def rename(self, output_id: int, output_name: str) -> None:
         """
-        Rename the output given its ID.
+        Renames an output.
 
         Full documentation: `NETIODevice.rename_output`.
         """
@@ -696,7 +705,7 @@ class Outputs(_Group):
 
     def set_schedule(self, output_id: int, schedule_id: int, enabled: bool | None = None) -> None:
         """
-        Activate or deactivate a specific schedule on a given output provided the schedule's ID.
+        Sets the schedule an output follows, by the schedule's id, and whether it follows it.
 
         Full documentation: `NETIODevice.set_output_schedule`.
         """
@@ -704,7 +713,7 @@ class Outputs(_Group):
 
     def get_schedule(self, output_id: int) -> dict[str, Any]:
         """
-        Gets the schedule id and its state based on the output ID.
+        Gets the schedule an output follows and whether it follows it.
 
         Full documentation: `NETIODevice.get_output_schedule`.
         """
@@ -712,7 +721,7 @@ class Outputs(_Group):
 
     def get_schedule_id(self, output_id: int) -> int:
         """
-        Gets the ID of the schedule currently set on the output given its ID.
+        Gets the id of the schedule an output follows.
 
         Full documentation: `NETIODevice.get_output_schedule_id`.
         """
@@ -720,7 +729,7 @@ class Outputs(_Group):
 
     def set_schedule_state(self, output_id: int, schedule_enabled: bool) -> None:
         """
-        Enables or disables the currently set schedule on an output.
+        Sets whether an output follows its schedule.
 
         Full documentation: `NETIODevice.set_output_schedule_state`.
         """
@@ -728,8 +737,7 @@ class Outputs(_Group):
 
     def set_schedule_by_name(self, output_id: int, schedule_name: str, enabled: bool | None = None) -> None:
         """
-        Activate or deactivate a specific schedule on a given output provided the schedule's name. If the schedule
-        with such name isn't available raises ElementNotFound.
+        Sets the schedule an output follows, by the schedule's name, and whether it follows it.
 
         Full documentation: `NETIODevice.set_output_schedule_by_name`.
         """
@@ -737,7 +745,7 @@ class Outputs(_Group):
 
     def get_data(self, output_id: int) -> dict[str, Any]:
         """
-        Produces all relevant information about the output given its ID.
+        Gets an output's configuration. Its state and measurements are in outputs.get_all_data().
 
         Full documentation: `NETIODevice.get_output_data`.
         """
@@ -745,8 +753,7 @@ class Outputs(_Group):
 
     def get_all_data(self) -> list[dict[str, Any]]:
         """
-        Produces a list of all the outputs on the device and relevant information about it. The information might
-        differ between device types.
+        Gets the state and measurements of every output, on an NBUS master its clients' outputs too.
 
         Full documentation: `NETIODevice.get_outputs_data`.
         """
@@ -754,7 +761,7 @@ class Outputs(_Group):
 
     def get_states(self) -> list[tuple[int, bool]]:
         """
-        Generates a list of the socket states currently on the device.
+        Gets whether each output is on.
 
         Full documentation: `NETIODevice.get_output_states`.
         """
@@ -762,7 +769,8 @@ class Outputs(_Group):
 
     def get_all(self) -> list[dict[str, Any]]:
         """
-        Gets summary list of outputs with socket types, schedule associations, and status.
+        Lists the outputs with their types and schedules, on an NBUS master its clients' outputs too. Their states
+        are in outputs.get_states().
 
         Full documentation: `NETIODevice.get_outputs_list`.
         """
@@ -770,7 +778,7 @@ class Outputs(_Group):
 
     def set_group_id(self, output_id: int, group_id: int) -> None:
         """
-        Puts an output into a group, or takes it out of every group with 0 (groupId in get_output_data()). Its
+        Puts an output into a group, or takes it out of every group with 0 (groupId in outputs.get_data()). Its
         power-up interval stays. Experimental: output groups came with firmware 5.4.0, which isn't released yet.
 
         Full documentation: `NETIODevice.set_output_group_id`.
@@ -783,9 +791,7 @@ class Inputs(_Group):
 
     def get_all(self) -> dict[str, Any]:
         """
-        Returns the device's inputs as the device sends them: {"items": [...]}, each with id, name, state, s0Counter,
-        temperature, temperatureUnit and, from firmware 5.2.0 on, humidity. Without a sensor the temperature is 999.0
-        and the humidity 999.
+        Gets the device's inputs, on an NBUS master its clients' inputs too.
 
         Full documentation: `NETIODevice.get_input_list`.
         """
@@ -793,7 +799,7 @@ class Inputs(_Group):
 
     def get_data(self, input_id: int) -> dict[str, Any]:
         """
-        Returns one input's item of get_input_list().
+        Gets one input.
 
         Full documentation: `NETIODevice.get_input_data`.
         """
@@ -801,7 +807,7 @@ class Inputs(_Group):
 
     def rename(self, input_id: int, name: str) -> None:
         """
-        Renames the input (name in get_input_data()).
+        Renames an input (name in inputs.get_data()).
 
         Full documentation: `NETIODevice.rename_input`.
         """
@@ -809,7 +815,7 @@ class Inputs(_Group):
 
     def set_temperature_unit(self, input_id: int, unit: TemperatureUnit) -> None:
         """
-        Sets the unit the input's temperature is reported in (temperatureUnit in get_input_data()).
+        Sets the unit the input's temperature is reported in (temperatureUnit in inputs.get_data()).
 
         Full documentation: `NETIODevice.set_input_temperature_unit`.
         """
@@ -821,7 +827,7 @@ class Measurement(_Group):
 
     def get_global(self) -> dict[str, Any]:
         """
-        Gets device-wide global power measurements (voltage, frequency, total energy, power factor, etc.).
+        Gets the device's measurements of all outputs together.
 
         Full documentation: `NETIODevice.get_global_measurement`.
         """
@@ -829,8 +835,8 @@ class Measurement(_Group):
 
     def reset_counters(self) -> None:
         """
-        Resets the power consumption counters on the device for all metered outputs. An NBUS master's clients' outputs
-        are left out: the firmware can't reset their counters from the master.
+        Resets the consumption counters of every metered output. An NBUS master's clients' outputs are left out: the
+        firmware can't reset their counters from the master.
 
         Full documentation: `NETIODevice.reset_power_consumption_counters`.
         """
@@ -838,7 +844,7 @@ class Measurement(_Group):
 
     def reset_output_counter(self, output_id: int) -> None:
         """
-        Resets power consumption counters for a specific output by its ID.
+        Resets one output's consumption counters. The firmware can't reset an NBUS client's output from the master.
 
         Full documentation: `NETIODevice.reset_output_consumption_counter`.
         """
@@ -846,8 +852,8 @@ class Measurement(_Group):
 
     def reset_global_counter(self) -> None:
         """
-        Resets the consumption counter of all outputs together (energy and reverseEnergy in get_global_measurement()).
-        The outputs' own counters stay, reset_power_consumption_counters() resets those.
+        Resets the consumption counter of all outputs together (energy and reverseEnergy in
+        measurement.get_global()). The outputs' own counters stay; measurement.reset_counters() resets those.
 
         Full documentation: `NETIODevice.reset_global_consumption_counter`.
         """
@@ -859,8 +865,8 @@ class Nbus(_Group):
 
     def supported(self) -> bool:
         """
-        Whether the device has NBUS: firmware 5.4.0 or newer, and a device made with it. Experimental: NBUS came with
-        firmware 5.4.0, which isn't released yet.
+        Checks whether the device has NBUS: firmware 5.4.0 or newer, and a device made with it. Experimental: NBUS
+        came with firmware 5.4.0, which isn't released yet.
 
         Full documentation: `NETIODevice.has_nbus`.
         """
@@ -876,11 +882,9 @@ class Nbus(_Group):
 
     def set_settings(self, enabled: bool | None = None, role: NbusRole | None = None) -> None:
         """
-        Enables or disables NBUS and sets the device's role on the line. None keeps the value the device has. Every
-        call restarts the device's NBUS, which applies the role, and saves the settings, without restarting the device.
-        Enabled, the line runs at full speed; disabled, the device only listens for an installation, and a master
-        drops the requests to its clients' outputs until it restarts. Experimental: NBUS came with firmware 5.4.0,
-        which isn't released yet.
+        Enables or disables NBUS and sets the device's role on the line. None keeps the value the device has. Making
+        a master an enabled slave drops its clients with their outputs and inputs. Experimental: NBUS came with
+        firmware 5.4.0, which isn't released yet.
 
         Full documentation: `NETIODevice.set_nbus_settings`.
         """
@@ -889,13 +893,9 @@ class Nbus(_Group):
     def discover(self, timeout: float = NBUS_DISCOVER_TIMEOUT) -> list[dict[str, Any]]:
         """
         Searches the line for devices, adds the new ones to the device list with their outputs and inputs, and waits
-        until they have reported them. Every device found saves itself as an enabled slave of this master, so don't
-        discover on a line with devices that aren't to be its clients. A master searches at full speed and finds only
-        devices with NBUS enabled: set a line up by enabling each client as a slave, then this device as a master, and
-        discover a few seconds later; one sent right after enabling found nothing. A listed device that doesn't answer
-        stays listed as Offline without its outputs and inputs; the
-        first new device takes its place and its output ids. Requests to the clients' outputs are dropped while the
-        search runs. Experimental: NBUS came with firmware 5.4.0, which isn't released yet.
+        until they have reported them. Every device found becomes an enabled slave of this master, so don't discover
+        on a line with devices that aren't to be its clients. Experimental: NBUS came with firmware 5.4.0, which isn't
+        released yet.
 
         Full documentation: `NETIODevice.discover_nbus_devices`.
         """
@@ -942,7 +942,7 @@ class Nbus(_Group):
     def set_device_group(self, device_sn: str, group_id: int) -> None:
         """
         Puts every output of a client into an output group of the master, or takes them out of every group with 0
-        (groupId in get_output_data()). The client's own groups stay. Experimental: NBUS came with firmware 5.4.0,
+        (groupId in outputs.get_data()). The client's own groups stay. Experimental: NBUS came with firmware 5.4.0,
         which isn't released yet.
 
         Full documentation: `NETIODevice.set_nbus_device_group`.
@@ -964,7 +964,7 @@ class Rules(_Group):
 
     def get_all(self) -> list[dict[str, Any]]:
         """
-        Gets the list of all rules on the device and their configuration.
+        Lists the rules, enabled or disabled.
 
         Full documentation: `NETIODevice.get_rules`.
         """
@@ -972,7 +972,7 @@ class Rules(_Group):
 
     def get_enabled(self) -> list[dict[str, Any]]:
         """
-        Gets the list of all enabled rules on the device and their configuration.
+        Lists the enabled rules.
 
         Full documentation: `NETIODevice.get_enabled_rules`.
         """
@@ -980,7 +980,7 @@ class Rules(_Group):
 
     def get_disabled(self) -> list[dict[str, Any]]:
         """
-        Gets the list of all disabled rules on the device and their configuration.
+        Lists the disabled rules.
 
         Full documentation: `NETIODevice.get_disabled_rules`.
         """
@@ -988,7 +988,7 @@ class Rules(_Group):
 
     def get(self, rule_name: str) -> dict[str, Any]:
         """
-        Gets a rule based on its name.
+        Gets a rule by its name.
 
         Full documentation: `NETIODevice.get_rule_by_name`.
         """
@@ -996,7 +996,8 @@ class Rules(_Group):
 
     def create(self, enable: bool, name: str, config: dict[str, Any]) -> None:
         """
-        Creates a rule on the device. Raises ElementAlreadyExists if a rule of the given name is already present.
+        Creates a rule. Returns once the device lists it, at least BLOCK_CREATE_SETTLE (1) second after the device's
+        answer.
 
         Full documentation: `NETIODevice.create_rule`.
         """
@@ -1013,7 +1014,8 @@ class Rules(_Group):
 
     def delete(self, name: str) -> None:
         """
-        Deletes a rule from the device given its name. Raises ElementNotFound if the rule isn't found.
+        Deletes a rule by its name. The firmware up to 5.4.0 doesn't handle a delete within about 10 s of the rule's
+        last change or action, or of another delete.
 
         Full documentation: `NETIODevice.delete_rule_by_name`.
         """
@@ -1025,7 +1027,7 @@ class Watchdogs(_Group):
 
     def get_all(self) -> list[dict[str, Any]]:
         """
-        Gets the list of all watchdogs, enabled or disabled on the device.
+        Lists the watchdogs, enabled or disabled.
 
         Full documentation: `NETIODevice.get_watchdogs`.
         """
@@ -1033,7 +1035,7 @@ class Watchdogs(_Group):
 
     def get_enabled(self) -> list[dict[str, Any]]:
         """
-        Gets all enabled watchdogs  on the device.
+        Lists the enabled watchdogs.
 
         Full documentation: `NETIODevice.get_enabled_watchdogs`.
         """
@@ -1041,7 +1043,7 @@ class Watchdogs(_Group):
 
     def get_disabled(self) -> list[dict[str, Any]]:
         """
-        Gets all disabled watchdogs on the device.
+        Lists the disabled watchdogs.
 
         Full documentation: `NETIODevice.get_disabled_watchdogs`.
         """
@@ -1049,7 +1051,7 @@ class Watchdogs(_Group):
 
     def get(self, watchdog_name: str) -> dict[str, Any]:
         """
-        Gets a watchdog based on its name.
+        Gets a watchdog by its name.
 
         Full documentation: `NETIODevice.get_watchdog_by_name`.
         """
@@ -1057,8 +1059,8 @@ class Watchdogs(_Group):
 
     def create(self, enable: bool, name: str, config: dict[str, Any]) -> None:
         """
-        Creates a watchdog on the device. Raises ElementAlreadyExists if a watchdog of the given name is already
-        present.
+        Creates a watchdog. Returns once the device lists it, at least BLOCK_CREATE_SETTLE (1) second after the
+        device's answer.
 
         Full documentation: `NETIODevice.create_watchdog`.
         """
@@ -1075,7 +1077,8 @@ class Watchdogs(_Group):
 
     def delete(self, name: str) -> None:
         """
-        Deletes a watchdog from the device given its name. Raises ElementNotFound if the watchdog isn't found.
+        Deletes a watchdog by its name. The firmware up to 5.4.0 doesn't handle a delete within about 10 s of the
+        watchdog's last change or action, or of another delete.
 
         Full documentation: `NETIODevice.delete_watchdog_by_name`.
         """
@@ -1087,7 +1090,7 @@ class Pabs(_Group):
 
     def get_all(self) -> list[dict[str, Any]]:
         """
-        Gets the list of PABs, enabled or disabled on the device.
+        Lists the PABs, enabled or disabled.
 
         Full documentation: `NETIODevice.get_pabs`.
         """
@@ -1095,7 +1098,7 @@ class Pabs(_Group):
 
     def get_enabled(self) -> list[dict[str, Any]]:
         """
-        Gets the list of enabled PABs on the device.
+        Lists the enabled PABs.
 
         Full documentation: `NETIODevice.get_enabled_pabs`.
         """
@@ -1103,7 +1106,7 @@ class Pabs(_Group):
 
     def get_disabled(self) -> list[dict[str, Any]]:
         """
-        Gets the list of disabled PABs on the device.
+        Lists the disabled PABs.
 
         Full documentation: `NETIODevice.get_disabled_pabs`.
         """
@@ -1111,7 +1114,7 @@ class Pabs(_Group):
 
     def get(self, pab_name: str) -> dict[str, Any]:
         """
-        Gets a PAB and its configuration based on its name. Raises ElementNotFound if the PAB isn't found.
+        Gets a PAB by its name.
 
         Full documentation: `NETIODevice.get_pab_by_name`.
         """
@@ -1119,7 +1122,8 @@ class Pabs(_Group):
 
     def create(self, enable: bool, name: str, config: dict[str, Any]) -> None:
         """
-        Creates a PAB on the device. Raises ElementAlreadyExists if a PAB of the given name is already present.
+        Creates a PAB. Returns once the device lists it, at least BLOCK_CREATE_SETTLE (1) second after the device's
+        answer.
 
         Full documentation: `NETIODevice.create_pab`.
         """
@@ -1128,7 +1132,8 @@ class Pabs(_Group):
     def set(self, name: str, enabled: bool | None = None, config: dict[str, Any] | None = None) -> None:
         """
         Changes an existing PAB: enables or disables it, or replaces its configuration. None keeps the value the
-        device has. A PAB can't be renamed.
+        device has. A PAB can't be renamed, and the firmware up to 5.4.0 doesn't handle a change of its "source": delete
+        the PAB and create it again instead.
 
         Full documentation: `NETIODevice.set_pab`.
         """
@@ -1136,7 +1141,8 @@ class Pabs(_Group):
 
     def delete(self, pab_name: str) -> None:
         """
-        Deletes a PAB from the device given its name. Raises ElementNotFound if the PAB isn't found.
+        Deletes a PAB by its name. The firmware up to 5.4.0 doesn't handle a delete within about 10 s of the PAB's last
+        change, or of another delete.
 
         Full documentation: `NETIODevice.delete_pab_by_name`.
         """
@@ -1148,7 +1154,7 @@ class Schedules(_Group):
 
     def get_all(self) -> list[dict[str, Any]]:
         """
-        Gets the list of all the schedules available on the device.
+        Lists the schedules.
 
         Full documentation: `NETIODevice.get_schedules`.
         """
@@ -1165,7 +1171,7 @@ class Schedules(_Group):
 
     def get_names(self) -> list[str]:
         """
-        Gets all the schedules available on the device.
+        Lists the schedules' names.
 
         Full documentation: `NETIODevice.get_schedule_names`.
         """
@@ -1173,7 +1179,7 @@ class Schedules(_Group):
 
     def get(self, schedule_name: str) -> dict[str, Any]:
         """
-        Gets a schedule based on its name. Raises ElementNotFound if the schedule isn't found.
+        Gets a schedule by its name.
 
         Full documentation: `NETIODevice.get_schedule_by_name`.
         """
@@ -1181,7 +1187,7 @@ class Schedules(_Group):
 
     def get_id(self, schedule_name: str) -> int:
         """
-        Gets the schedule ID for a schedule based on its name. Raises ElementNotFound if schedule isn't found.
+        Gets a schedule's id by its name.
 
         Full documentation: `NETIODevice.get_schedule_id`.
         """
@@ -1189,7 +1195,8 @@ class Schedules(_Group):
 
     def create(self, name: str, intervals: list[dict[str, Any]]) -> None:
         """
-        Creates a scedulule on the device given its configuration JSON.
+        Creates a schedule. Returns once the device lists it, at least BLOCK_CREATE_SETTLE (1) second after the
+        device's answer.
 
         Full documentation: `NETIODevice.create_schedule`.
         """
@@ -1206,7 +1213,7 @@ class Schedules(_Group):
 
     def delete(self, schedule_name: str) -> None:
         """
-        Deletes a schedule from the device given its name.
+        Deletes a schedule by its name.
 
         Full documentation: `NETIODevice.delete_schedule_by_name`.
         """
@@ -1214,7 +1221,7 @@ class Schedules(_Group):
 
     def delete_by_id(self, schedule_id: int) -> None:
         """
-        Deletes a schedule from the device.
+        Deletes a schedule by its id.
 
         Full documentation: `NETIODevice.delete_schedule`.
         """
@@ -1226,7 +1233,7 @@ class Users(_Group):
 
     def get_all(self) -> dict[str, Any]:
         """
-        Gets the users on the device.
+        Gets the users on the device. Firmware 5.4.0 refuses the list to a user with only can_login.
 
         Full documentation: `NETIODevice.get_users`.
         """
@@ -1234,7 +1241,7 @@ class Users(_Group):
 
     def get_current(self) -> dict[str, Any]:
         """
-        Gets the logged-in user that corresponds to the session id used in this request.
+        Gets the logged-in user's configuration. Firmware 5.x refuses it to a user with only can_login.
 
         Full documentation: `NETIODevice.get_current_user`.
         """
@@ -1242,7 +1249,7 @@ class Users(_Group):
 
     def get_privileges(self, username: str) -> list[str]:
         """
-        Gets a list of privileges for the specified user.
+        Gets a user's privileges.
 
         Full documentation: `NETIODevice.get_user_privileges`.
         """
@@ -1267,7 +1274,7 @@ class Users(_Group):
 
     def create(self, username: str, password: str, privileges: list[str] | None = None) -> None:
         """
-        Creates a new user on the device with the given parameters.
+        Creates a user. On 5.x it returns once users.get_all() lists the new user.
 
         Full documentation: `NETIODevice.create_user`.
         """
@@ -1275,7 +1282,8 @@ class Users(_Group):
 
     def remove(self, username: str) -> None:
         """
-        Removes the specified user, requires your account to have a privilege to edit users.
+        Removes a user. Requires the can_alter_users privilege. Log out the user's open sessions first: firmware 5.3.3
+        and 5.4.0 don't handle a request from the session of a user that was removed.
 
         Full documentation: `NETIODevice.remove_user`.
         """
@@ -1301,11 +1309,11 @@ class Users(_Group):
 
 
 class Network(_Group):
-    """Ethernet, Wi-Fi, the device's servers and the HTTPS certificate."""
+    """Ethernet, Wi-Fi, the web server and its HTTPS key and certificate."""
 
     def get_ethernet_settings(self) -> dict[str, Any]:
         """
-        Gets Ethernet network interface configuration (MAC, networkMode, IP, netmask, gateway, DNS).
+        Gets the Ethernet settings.
 
         Full documentation: `NETIODevice.get_ethernet_settings`.
         """
@@ -1313,7 +1321,7 @@ class Network(_Group):
 
     def get_ethernet_status(self) -> dict[str, Any]:
         """
-        Gets Ethernet interface connection status.
+        Gets the state of the Ethernet connection.
 
         Full documentation: `NETIODevice.get_ethernet_status`.
         """
@@ -1328,9 +1336,8 @@ class Network(_Group):
         dns: str | None = None,
     ) -> None:
         """
-        Sets Ethernet network interface configuration (DHCP or static IP parameters).
-        Any argument left as None keeps the value currently configured on the device. When switching from DHCP to
-        "static", ip, netmask and gateway are required.
+        Sets the Ethernet settings, DHCP or a static address, and the device restarts on the change. None keeps the
+        value the device has; switching from DHCP to a static address needs ip, netmask and gateway.
 
         Full documentation: `NETIODevice.set_ethernet_settings`.
         """
@@ -1338,7 +1345,7 @@ class Network(_Group):
 
     def get_wifi_settings(self) -> dict[str, Any]:
         """
-        Produces all relevant information about the Wi-Fi settings on the device.
+        Gets the device's Wi-Fi settings.
 
         Full documentation: `NETIODevice.get_wifi_settings`.
         """
@@ -1346,7 +1353,7 @@ class Network(_Group):
 
     def get_wifi_status(self) -> dict[str, Any]:
         """
-        Gets Wi-Fi interface link and connection status.
+        Gets the state of the Wi-Fi connection.
 
         Full documentation: `NETIODevice.get_wifi_status`.
         """
@@ -1354,7 +1361,7 @@ class Network(_Group):
 
     def set_wifi_settings(self, ssid: str, password: str) -> None:
         """
-        Connects the device to a specified Wi-Fi network provided the SSID and password.
+        Connects the device to a Wi-Fi network.
 
         Full documentation: `NETIODevice.set_wifi_settings`.
         """
@@ -1369,9 +1376,8 @@ class Network(_Group):
         hostname: str | None = None,
     ) -> None:
         """
-        Sets the device static address on the currently connected Wi-Fi network. Any argument left as None keeps
-        the value currently configured on the device. When the device is currently using DHCP, address, net_mask
-        and gateway are required.
+        Gives the device a static address on its Wi-Fi network. On 5.x None keeps the value the device has, and on
+        DHCP address, net_mask and gateway are needed; firmware 2.x to 4.x needs every argument.
 
         Full documentation: `NETIODevice.set_wifi_static_address`.
         """
@@ -1379,7 +1385,7 @@ class Network(_Group):
 
     def get_server_settings(self) -> dict[str, Any]:
         """
-        Gets web server HTTP / HTTPS ports and enablement configuration.
+        Gets which web server the device runs and its ports.
 
         Full documentation: `NETIODevice.get_server_settings`.
         """
@@ -1393,8 +1399,8 @@ class Network(_Group):
         https_port: int | None = None,
     ) -> None:
         """
-        Sets which web server the device runs, HTTP or HTTPS, and their ports. The device runs one of them, not both:
-        enabling one disables the other. Arguments left at None keep the device's current values.
+        Sets which web server the device runs, HTTP or HTTPS, and their ports; any change restarts the device. Switch
+        to HTTPS only after uploading a key and certificate: without them the device runs no web server at all.
 
         Full documentation: `NETIODevice.set_server_settings`.
         """
@@ -1403,7 +1409,7 @@ class Network(_Group):
     def upload_https_private_key(self, keyfile: str) -> None:
         """
         Uploads the private key of the device's HTTPS server, a PEM file. Upload the matching certificate with
-        upload_https_certificate as well.
+        network.upload_https_certificate() as well.
 
         Full documentation: `NETIODevice.upload_https_private_key`.
         """
@@ -1412,7 +1418,7 @@ class Network(_Group):
     def upload_https_certificate(self, certfile: str) -> None:
         """
         Uploads the certificate of the device's HTTPS server, a PEM file. It has to match the private key uploaded with
-        upload_https_private_key.
+        network.upload_https_private_key().
 
         Full documentation: `NETIODevice.upload_https_certificate`.
         """
@@ -1420,11 +1426,14 @@ class Network(_Group):
 
 
 class System(_Group):
-    """The device itself: versions, settings, time, restart, configuration files and the log."""
+    """
+    The device itself: versions and information, settings, clock, uptime, locating, restart and defaults,
+    configuration files, system lock, notifications and log.
+    """
 
     def get_version(self) -> str:
         """
-        Get the version information of the device.
+        Gets the firmware version, such as "5.3.3".
 
         Full documentation: `NETIODevice.get_version`.
         """
@@ -1432,7 +1441,7 @@ class System(_Group):
 
     def get_version_detailed(self) -> str:
         """
-        Get the detailed version information of the device.
+        Gets the firmware version with its build details.
 
         Full documentation: `NETIODevice.get_version_detailed`.
         """
@@ -1440,7 +1449,7 @@ class System(_Group):
 
     def get_version_revision(self) -> str:
         """
-        Fetches the revision of the current firmware version.
+        Gets the revision of the firmware, which identifies its build.
 
         Full documentation: `NETIODevice.get_version_revision`.
         """
@@ -1448,7 +1457,7 @@ class System(_Group):
 
     def get_features(self) -> dict[str, Any]:
         """
-        Get the features of the device.
+        Gets the device's features. On 5.x it is the same as system.get_info().
 
         Full documentation: `NETIODevice.get_features`.
         """
@@ -1456,7 +1465,8 @@ class System(_Group):
 
     def get_info(self) -> dict[str, Any]:
         """
-        Gets the system info on the device.
+        Gets the device's information: its serial number, its firmware, and the outputs, inputs and network interfaces
+        it has.
 
         Full documentation: `NETIODevice.get_system_info`.
         """
@@ -1464,8 +1474,8 @@ class System(_Group):
 
     def get_settings(self) -> dict[str, Any]:
         """
-        Gets the system settings on the device: the device name, the periodic restart and the syslog settings, the
-        ones set_system_settings() changes.
+        Gets the system settings: the device name, the periodic restart and, on 5.x firmware, the syslog settings,
+        the ones system.set_settings() changes.
 
         Full documentation: `NETIODevice.get_system_settings`.
         """
@@ -1482,8 +1492,7 @@ class System(_Group):
         syslog_port: int | None = None,
     ) -> None:
         """
-        Sets the system settings on device given the provided parameters. Any argument left as None keeps the
-        value currently configured on the device.
+        Sets the system settings. None keeps the value the device has.
 
         Full documentation: `NETIODevice.set_system_settings`.
         """
@@ -1493,7 +1502,7 @@ class System(_Group):
 
     def rename(self, device_name: str) -> None:
         """
-        Rename the device to the provided name, requried to be administrator to change settings.
+        Renames the device. On 5.x the device's hostname on the network follows its name.
 
         Full documentation: `NETIODevice.rename_device`.
         """
@@ -1501,7 +1510,7 @@ class System(_Group):
 
     def get_uptime(self) -> int:
         """
-        Gets the device's current uptime in seconds.
+        Gets how long the device has been running since its last start.
 
         Full documentation: `NETIODevice.get_uptime`.
         """
@@ -1509,7 +1518,7 @@ class System(_Group):
 
     def get_datetime(self) -> dict[str, Any]:
         """
-        Gets current system date, time, timezone, and NTP configuration.
+        Gets the device's clock and its settings.
 
         Full documentation: `NETIODevice.get_system_datetime`.
         """
@@ -1523,8 +1532,9 @@ class System(_Group):
         time: int | None = None,
     ) -> None:
         """
-        Sets system date, time, timezone, and NTP configuration. Any argument left as None keeps the value
-        currently configured on the device.
+        Sets the device's clock, time zone and NTP synchronization. None keeps the value the device has, except for
+        time: the device needs a time with every change, so None sends the time read just before, which sets the
+        clock back by the time between the read and the SET.
 
         Full documentation: `NETIODevice.set_system_datetime`.
         """
@@ -1532,7 +1542,8 @@ class System(_Group):
 
     def set_periodic_restart(self, enable: bool | None = None, restart_period: int | None = None) -> None:
         """
-        Sets the periodic restart feature toggle and optionally changes the restart period.
+        Turns the periodic restart on or off and sets its period: system.set_settings() with these two. None keeps
+        the value the device has.
 
         Full documentation: `NETIODevice.set_periodic_restart`.
         """
@@ -1548,8 +1559,8 @@ class System(_Group):
 
     def reset(self) -> None:
         """
-        Restarts the device and returns once it is reachable again, about 10 s later. A reset sent on a connection the
-        device had already dropped is sent again, and the restart is checked through the uptime.
+        Restarts the device, waits until it is reachable again, about 15 s after the request, and logs in again
+        with the same credentials. A reset sent on a connection the device had already dropped is sent again.
 
         Full documentation: `NETIODevice.system_reset`.
         """
@@ -1557,10 +1568,8 @@ class System(_Group):
 
     def load_defaults(self) -> None:
         """
-        Resets the device to its factory default configuration, which restarts it. Afterwards the device has only the
-        user admin, with the password admin. Waits until the device is back and logs in as admin with that password;
-        the device object uses these credentials from then on. The device restarts twice: once to load the defaults,
-        and once more when it marks itself installed after getting a network address. This method returns after both.
+        Resets the device to its factory default configuration, which restarts it and resets its network settings: a
+        device on Wi-Fi drops off the network. Afterwards the device has only the user admin, with the password admin.
 
         Full documentation: `NETIODevice.load_defaults`.
         """
@@ -1568,8 +1577,8 @@ class System(_Group):
 
     def import_config(self, file: str | os.PathLike[str] | io.BufferedIOBase | io.TextIOBase, **kwargs: Any) -> None:
         """
-        Import configuration to the device from a JSON file. On 5.x the device restarts with it, and the method logs in
-        again once it is back, over HTTPS or HTTP and on the port the configuration sets the web server to.
+        Imports a configuration to the device from a JSON file. On 5.x the device restarts with it, and the method
+        logs in again once it is back, over HTTPS or HTTP and on the port the configuration sets the web server to.
 
         Full documentation: `NETIODevice.import_config`.
         """
@@ -1577,7 +1586,7 @@ class System(_Group):
 
     def export_config(self, save_file: str | None = None) -> dict[str, Any]:
         """
-        Export the device's configuration to a JSON file.
+        Exports the device's configuration, and saves it to a JSON file if one is given.
 
         Full documentation: `NETIODevice.export_config`.
         """
@@ -1585,7 +1594,8 @@ class System(_Group):
 
     def get_lock(self) -> dict[str, Any]:
         """
-        Gets current system lock status (e.g. while performing cloud synchronization).
+        Gets the device's system lock, which it sets while it talks to the update server or NETIO Cloud and during a
+        firmware update. The lock is for the web interface's dialog: the device still answers other requests.
 
         Full documentation: `NETIODevice.get_system_lock`.
         """
@@ -1593,7 +1603,7 @@ class System(_Group):
 
     def get_notifications(self) -> list[dict[str, Any]]:
         """
-        Gets active system notification/error messages.
+        Gets the notifications the device shows in its web interface.
 
         Full documentation: `NETIODevice.get_system_notifications`.
         """
@@ -1601,7 +1611,7 @@ class System(_Group):
 
     def get_log(self) -> list[dict[str, Any]]:
         """
-        Gets the system log of the device.
+        Gets the device's log.
 
         Full documentation: `NETIODevice.get_system_log`.
         """
@@ -1609,7 +1619,7 @@ class System(_Group):
 
     def clear_log(self) -> None:
         """
-        Clears the system log of the device.
+        Clears the device's log.
 
         Full documentation: `NETIODevice.clear_system_log`.
         """
@@ -1621,7 +1631,8 @@ class Firmware(_Group):
 
     def update(self, file: str | os.PathLike[str] | io.BufferedIOBase) -> "NETIODevice":
         """
-        Upload a firmware file to the device and begin the upgrade. Note this locks the device out for a time.
+        Uploads a firmware package to the device, which updates itself and restarts. Returns the new device object,
+        to use in place of this one.
 
         Full documentation: `NETIODevice.update_firmware`.
         """
@@ -1638,8 +1649,8 @@ class Firmware(_Group):
 
     def is_update_available(self) -> bool:
         """
-        Has the device check the NETIO update server for newer firmware through get_firmware_updates_list(), which takes
-        a few seconds. The answer is reused for FIRMWARE_LIST_CACHE_TIME seconds, so update_firmware_online() right
+        Has the device check the NETIO update server for newer firmware through firmware.get_updates(), which takes a
+        few seconds. The answer is reused for FIRMWARE_LIST_CACHE_TIME (120) seconds, so firmware.update_online() right
         after this doesn't check again.
 
         Full documentation: `NETIODevice.is_update_available`.
@@ -1649,10 +1660,7 @@ class Firmware(_Group):
     def update_online(self, include_low_level_system: bool = False, version: str | None = None) -> "NETIODevice":
         """
         Updates the device to firmware the NETIO update server offers, like "Update device firmware" in the web
-        interface, and waits until the device runs it. The device downloads the firmware itself and restarts. This
-        takes a few minutes, and the device can't be reached in between. A failed download restarts the device as well.
-        The device may try again after that restart, ONLINE_UPDATE_ATTEMPTS attempts in all; when it doesn't start
-        another attempt within ONLINE_UPDATE_RETRY_WAIT seconds, the update counts as failed.
+        interface, and waits until the device runs it. Returns the new device object, to use in place of this one.
 
         Full documentation: `NETIODevice.update_firmware_online`.
         """
@@ -1661,8 +1669,8 @@ class Firmware(_Group):
     def update_online_incl_low_level(self, version: str | None = None) -> "NETIODevice":
         """
         Updates the device and its low-level system (the MCU firmware) to firmware the NETIO update server offers, like
-        "Update incl. low-level system" in the web interface. A shortcut for
-        update_firmware_online(include_low_level_system=True), see there.
+        "Update incl. low-level system" in the web interface. Returns the new device object, to use in place of this
+        one. A shortcut for firmware.update_online(include_low_level_system=True), which documents the rest.
 
         Full documentation: `NETIODevice.update_firmware_incl_low_level_online`.
         """
@@ -1670,7 +1678,7 @@ class Firmware(_Group):
 
 
 class Protocols(_Group):
-    """The M2M protocols, each under its own name."""
+    """The M2M protocols and NETIO Cloud, each under its own name."""
 
     @cached_property
     def cloud(self) -> Cloud:
@@ -1689,7 +1697,7 @@ class Protocols(_Group):
 
     @cached_property
     def mqtt(self) -> Mqtt:
-        """MQTT-flex."""
+        """MQTT Flex."""
         return Mqtt(self._device)
 
     @cached_property
@@ -1719,7 +1727,8 @@ class Protocols(_Group):
 
     def get_active(self) -> list[int]:
         """
-        Produces a list of the currently active protocols.
+        Lists the M2M protocols that are enabled, by their ids: 103 XML, 104 JSON, 105 URL API, 106 Telnet, 107
+        Modbus, 108 MQTT, 109 Netio Push and 110 SNMP. NETIO Cloud isn't listed on 5.x.
 
         Full documentation: `NETIODevice.get_active_protocols`.
         """
@@ -1727,8 +1736,7 @@ class Protocols(_Group):
 
     def get_supported(self) -> list[int]:
         """
-        Produces a list of all the protocols supported by the current device, also contains relevant information about
-        those protocols.
+        Lists the M2M protocols the device has, by the ids protocols.get_active() uses.
 
         Full documentation: `NETIODevice.get_supported_protocols`.
         """
