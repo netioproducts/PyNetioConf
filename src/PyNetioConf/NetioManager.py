@@ -10,6 +10,7 @@ import requests
 
 from PyNetioConf.exceptions import CommunicationError, InvalidParameterValueError
 
+from .constants import PORT_MAX
 from .ESPCore import esp_api, esp_device_init
 from .netio_device import NETIODevice
 
@@ -166,8 +167,10 @@ class NetioManager:
                 f"The host has to be an IP address or a hostname without a scheme, a path or a port, not {host!r}. "
                 "The port goes into the port argument."
             )
-        if port is not None and (isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535):
-            raise InvalidParameterValueError(f"port has to be a whole number from 1 to 65535 or None, not {port!r}")
+        if port is not None and (isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= PORT_MAX):
+            raise InvalidParameterValueError(
+                f"port has to be a whole number from 1 to {PORT_MAX} or None, not {port!r}"
+            )
 
     def update_device(self, netio_device: NETIODevice, **kwargs: Any) -> NETIODevice:
         """

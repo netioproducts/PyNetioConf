@@ -3,7 +3,7 @@ Constants of PyNetioConf: its timings, the limits of what the device takes, and 
 are in seconds unless a comment says otherwise.
 """
 
-from enum import StrEnum
+from enum import IntEnum, StrEnum
 
 # Timings and timeouts
 WS_EXECUTION_DELAY = 0.03  # The pause after every request: the device needs one between requests
@@ -66,6 +66,7 @@ ONLINE_UPDATE_RETRY_INTERVAL = 1  # Time between two reads of system/lock while 
 # and it is reachable again about 10 s after that
 WEB_SERVER_RESTART_TIMEOUT = 60  # How long network.set_server_settings() waits for the device to come back
 WEB_SERVER_RESTART_INTERVAL = 2  # Time between two login attempts while the device restarts
+PORT_MAX = 65535  # The highest TCP port
 
 # Uploads. After a firmware update or a configuration import the device restarts, sometimes before it replies
 UPLOAD_CHUNK_TIMEOUT = 30  # How long a chunk waits for its reply
@@ -239,6 +240,19 @@ class PushProtocol(StrEnum):
 
     JSON = "JSON"
     XML = "XML"
+
+
+class ProtocolId(IntEnum):
+    """The ids of the M2M protocols, as protocols.get_active() and protocols.get_supported() list them."""
+
+    XML = 103
+    JSON = 104
+    URL = 105
+    TELNET = 106
+    MODBUS = 107
+    MQTT = 108
+    PUSH = 109
+    SNMP = 110
 
 
 class SnmpSecurityLevel(StrEnum):

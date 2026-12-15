@@ -10,6 +10,7 @@ import logging
 import os
 import sys
 import threading
+from http import HTTPStatus
 from time import sleep
 
 if sys.version_info >= (3, 12):
@@ -28,6 +29,7 @@ from ..constants import (
     NetworkMode,
     OutputAction,
     OutputPowerUpState,
+    ProtocolId,
     PushProtocol,
     SnmpAuthProtocol,
     SnmpPrivProtocol,
@@ -118,9 +120,9 @@ class ESPDevice(NETIODevice):
 
     def ping(self) -> bool:
         response = esp_api.send_request(self, "ping", {})
-        status = "OK" if response.status_code == 200 else response.json()
+        status = "OK" if response.status_code == HTTPStatus.OK else response.json()
         self.logger.debug(f"Pinging device {self.host}, response: {status}")
-        if response.status_code == 200:
+        if response.status_code == HTTPStatus.OK:
             return True
         return False
 
@@ -306,7 +308,7 @@ class ESPDevice(NETIODevice):
             raise FeatureNotSupported("Wi-Fi is not supported on this device.")
         request_data = {"ssid": ssid, "password": password}
         response = esp_api.send_request(self, "setWifiSettings", request_data)
-        if response.status_code == 200:
+        if response.status_code == HTTPStatus.OK:
             self.logger.debug(f"Device {self.host} accepted the Wi-Fi settings for {ssid}")
         else:
             self.logger.warning(
@@ -344,7 +346,7 @@ class ESPDevice(NETIODevice):
         }
         response = esp_api.send_request(self, "setNetworkWifi", request_data)
         self.logger.debug(f"Setting static address on device {self.host} to {address}, full info: {request_data}")
-        if response.status_code == 200:
+        if response.status_code == HTTPStatus.OK:
             self.logger.debug(f"Successfully set static address on device {self.host}")
         else:
             self.logger.debug(f"Unable to set static address on device {self.host}")
@@ -760,27 +762,27 @@ class ESPDevice(NETIODevice):
                 "username": write_auth[0],
                 "password": write_auth[1],
             },
-            "id": 104,
+            "id": ProtocolId.JSON.value,
         }
 
         response = esp_api.send_request(self, "setProtocol", request_data)
         self.logger.debug(
             f"Setting JSON API state on device {self.host} to {protocol_enabled}, full info: {request_data}"
         )
-        if response.status_code == 200:
+        if response.status_code == HTTPStatus.OK:
             ap = self.get_active_protocols()
-            if (protocol_enabled and 104 in ap) or (not protocol_enabled and 104 not in ap):
+            if (protocol_enabled and ProtocolId.JSON in ap) or (not protocol_enabled and ProtocolId.JSON not in ap):
                 self.logger.debug(f"Successfully set JSON API state on device {self.host}")
             else:
                 self.logger.debug(f"Unable to set JSON API state on device {self.host}")
 
     def get_json(self, json_auth: tuple[str, str]) -> dict[str, Any]:
-        if 104 not in self.get_active_protocols():
+        if ProtocolId.JSON not in self.get_active_protocols():
             raise ProtocolNotEnabled("JSON API is not enabled on the device.")
         try:
             url = "http://" + esp_api.authority(self.host, self.port) + "/netio.json"
             response = requests.get(url, auth=json_auth, timeout=10)
-            if response.status_code == 200:
+            if response.status_code == HTTPStatus.OK:
                 self.logger.debug(f"Received JSON information from device {self.host}: {response.json()}")
                 return response.json()
             raise requests.ConnectionError
@@ -821,13 +823,13 @@ class ESPDevice(NETIODevice):
                 "username": write_auth[0] if write_auth else current_state["write"]["username"],
                 "password": write_auth[1] if write_auth else current_state["write"]["password"],
             },
-            "id": 106,
+            "id": ProtocolId.TELNET.value,
         }
         self.logger.debug(f"Setting telnet API state on device {self.host} to new settings: {request_data}")
         response = esp_api.send_request(self, action, request_data)
-        if response.status_code == 200:
+        if response.status_code == HTTPStatus.OK:
             ap = self.get_active_protocols()
-            if (protocol_enabled and 106 in ap) or (not protocol_enabled and 106 not in ap):
+            if (protocol_enabled and ProtocolId.TELNET in ap) or (not protocol_enabled and ProtocolId.TELNET not in ap):
                 self.logger.debug(f"Successfully set new telnet state on device {self.host}")
             else:
                 self.logger.debug(f"Unable to set telnet state on device {self.host}, check debug log.")
@@ -856,13 +858,13 @@ class ESPDevice(NETIODevice):
             "delta": delta if delta else current_state["delta"],
             "period": period if period else current_state["period"],
             "value": "current",
-            "id": 109,
+            "id": ProtocolId.PUSH.value,
         }
         self.logger.debug(f"Setting Netio Push API state on device {self.host} to settings: {request_data}")
         response = esp_api.send_request(self, action, request_data)
-        if response.status_code == 200:
+        if response.status_code == HTTPStatus.OK:
             ap = self.get_active_protocols()
-            if (protocol_enabled and 109 in ap) or (not protocol_enabled and 109 not in ap):
+            if (protocol_enabled and ProtocolId.PUSH in ap) or (not protocol_enabled and ProtocolId.PUSH not in ap):
                 self.logger.debug(f"Successfully set new Netio Push API state on device {self.host}")
             else:
                 self.logger.debug(f"Unable to set the Netio Push API state on device {self.host}, check debug log.")
@@ -870,7 +872,7 @@ class ESPDevice(NETIODevice):
     def netio_push_api_push_now(self) -> None:
         action = "pushNow"
         ap = self.get_active_protocols()
-        if 109 not in ap:
+        if ProtocolId.PUSH not in ap:
             self.logger.info(f"Tried to push on device with Push protocol disabled: {self.host}")
             raise ProtocolNotEnabled(f"Netio Push API is not enabled on the device. Current protocols: {ap}")
         self.logger.debug(f"Pushing Netio Push API now on device {self.host}")
@@ -1027,27 +1029,27 @@ class ESPDevice(NETIODevice):
                 "username": write_auth[0],
                 "password": write_auth[1],
             },
-            "id": 103,
+            "id": ProtocolId.XML.value,
         }
 
         response = esp_api.send_request(self, "setProtocol", request_data)
         self.logger.debug(
             f"Setting XML API state on device {self.host} to {protocol_enabled}, full info: {request_data}"
         )
-        if response.status_code == 200:
+        if response.status_code == HTTPStatus.OK:
             ap = self.get_active_protocols()
-            if 103 in ap:
+            if ProtocolId.XML in ap:
                 self.logger.debug(f"Successfully set XML API state on device {self.host}")
             else:
                 self.logger.debug(f"Unable to set XML API state on device {self.host}")
 
     def get_xml(self, xml_auth: tuple[str, str]) -> ET.Element:
-        if 103 not in self.get_active_protocols():
+        if ProtocolId.XML not in self.get_active_protocols():
             raise ProtocolNotEnabled("XML API is not enabled on the device.")
         try:
             url = "http://" + esp_api.authority(self.host, self.port) + "/netio.xml"
             response = requests.get(url, auth=xml_auth, timeout=10)
-            if response.status_code == 200:
+            if response.status_code == HTTPStatus.OK:
                 self.logger.debug(f"Received XML information from device {self.host}: {response.content}")
                 return ET.fromstring(response.content)
             self.logger.error(f"Device {self.host} answered netio.xml with HTTP status {response.status_code}")

@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 JSON_HEADERS = {"Content-Type": "application/json"}
 HTTP_ERROR_FROM = 400
+SESSION_EXPIRED = 1000  # The error code of a request whose session has run out
 FAILED = "failed"
 CONFIG_LOG_MESSAGE = "Uploading config file to {url}."
 
@@ -162,8 +163,7 @@ def send_request(
 
     # handle errors and repeat request
     if "errors" in response.json():
-        if response.json()["errors"][0]["code"] == 1000:
-            # session expired
+        if response.json()["errors"][0]["code"] == SESSION_EXPIRED:
             logger.info("Session expired, logging in again")
             fw_object.login(fw_object.username, fw_object.password)
             logger.debug(f"Sending request to {netio_host} with payload {json_payload}")

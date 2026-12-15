@@ -64,6 +64,8 @@ Changes up to 0.2.0 are in [CHANGELOG.txt](CHANGELOG.txt), in an older format.
   "Remove device" button does, on firmware 5.1.0 and newer. NETIO Cloud has to be enabled, and MQTT and Netio Push
   disabled. It returns once the device reads as not registered, and raises `CommunicationError` when it doesn't within
   30 s.
+- `ProtocolId` in `PyNetioConf.constants` names the M2M protocol ids that `protocols.get_active()` and
+  `protocols.get_supported()` return.
 
 ### Changed
 

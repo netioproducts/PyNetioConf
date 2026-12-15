@@ -90,6 +90,7 @@ from ..constants import (
     PEM_FILE_MAX,
     PEM_KEY_EXTRAS,
     PEM_PRIVATE_KEY,
+    PORT_MAX,
     RESTART_PERIOD_MAX,
     RESTART_PERIOD_MIN,
     RULE_CONFIG_REQUIRED,
@@ -217,8 +218,8 @@ def _check_milliseconds(value: int, minimum: int, name: str) -> None:
 def _check_port(value: Any, name: str) -> None:
     """Raises InvalidParameterValueError unless value is a whole number from 1 to 65535."""
     # bool is an int as well, but True as port 1 is surely a mistake
-    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 65535:
-        raise InvalidParameterValueError(f"{name} has to be a whole number from 1 to 65535, not {value!r}")
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= PORT_MAX:
+        raise InvalidParameterValueError(f"{name} has to be a whole number from 1 to {PORT_MAX}, not {value!r}")
 
 
 def _own_port(use_https: bool, port: int) -> int | None:
@@ -244,6 +245,34 @@ def _check_enabled(value: Any, name: str = "enabled") -> None:
     """Raises InvalidParameterValueError unless value is a bool: the firmware stores anything else as sent or as off."""
     if not isinstance(value, bool):
         raise InvalidParameterValueError(f"{name} has to be a bool, not {value!r}")
+
+
+def _check_optional_enabled(value: Any, name: str) -> None:
+    """Raises InvalidParameterValueError unless value is a bool or None."""
+    if value is not None:
+        _check_enabled(value, name)
+
+
+def _check_device_name(value: Any) -> None:
+    """Raises InvalidParameterValueError unless value is None or a string of 1 to DEVICE_NAME_MAX characters."""
+    if value is None:
+        return
+    if not isinstance(value, str) or not 1 <= len(value) <= DEVICE_NAME_MAX:
+        raise InvalidParameterValueError(
+            f"The device name has to be a string of 1 to {DEVICE_NAME_MAX} characters, not {value!r}"
+        )
+
+
+def _check_restart_period(value: Any) -> None:
+    """Raises InvalidParameterValueError unless value is None or a whole number of minutes the firmware takes."""
+    if value is None:
+        return
+    # bool is an int as well
+    if isinstance(value, bool) or not isinstance(value, int) or not RESTART_PERIOD_MIN <= value <= RESTART_PERIOD_MAX:
+        raise InvalidParameterValueError(
+            f"The restart period is in minutes and has to be a whole number from {RESTART_PERIOD_MIN} to "
+            f"{RESTART_PERIOD_MAX}, not {value!r}"
+        )
 
 
 def _check_block_name(name: Any, kind: str) -> None:
@@ -2095,7 +2124,7 @@ class ESP500Device(NETIODevice):
         name = "https" if use_https else "httpd"
         if name in named and "port" in named[name]:
             port: Any = named[name]["port"]
-            if isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= 65535:
+            if isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= PORT_MAX:
                 return use_https, _own_port(use_https, port)
         if use_https == self.use_https:
             return use_https, self.port
@@ -2301,7 +2330,6 @@ class ESP500Device(NETIODevice):
         syslog_server: str | None = None,
         syslog_port: int | None = None,
     ) -> None:
-        ws_type = "SUBSCRIBE"
         ws_topic = "system/config"
 
         self.logger.debug(f"Setting system settings on device {self.host}")
@@ -2311,45 +2339,26 @@ class ESP500Device(NETIODevice):
                 "on firmware 5.1.0 and newer and was not changed, "
                 "use network.set_server_settings() to change it"
             )
-        if device_name is not None and (
-            not isinstance(device_name, str) or not 1 <= len(device_name) <= DEVICE_NAME_MAX
-        ):
-            raise InvalidParameterValueError(
-                f"The device name has to be a string of 1 to {DEVICE_NAME_MAX} characters, not {device_name!r}"
-            )
-        for name, enable in (("periodic_restart", periodic_restart), ("syslog_enable", syslog_enable)):
-            if enable is not None:
-                _check_enabled(enable, name)
-        if restart_period is not None and (
-            isinstance(restart_period, bool)
-            or not isinstance(restart_period, int)
-            or not RESTART_PERIOD_MIN <= restart_period <= RESTART_PERIOD_MAX
-        ):
-            raise InvalidParameterValueError(
-                f"The restart period is in minutes and has to be a whole number from {RESTART_PERIOD_MIN} to "
-                f"{RESTART_PERIOD_MAX}, not {restart_period!r}"
-            )
+        _check_device_name(device_name)
+        _check_optional_enabled(periodic_restart, "periodic_restart")
+        _check_optional_enabled(syslog_enable, "syslog_enable")
+        _check_restart_period(restart_period)
         if syslog_server is not None:
             _check_syslog_server(syslog_server)
         if syslog_port is not None:
             _check_port(syslog_port, "syslog_port")
-        cfg_res = ws_api.send_request(self, ws_type, ws_topic)
+        changes = {
+            "devname": device_name,
+            "periodRestartEnable": periodic_restart,
+            "periodRestartPeriod": restart_period,
+            "syslogEnable": syslog_enable,
+            "syslogServer": syslog_server,
+            "syslogPort": syslog_port,
+        }
+        cfg_res = ws_api.send_request(self, "SUBSCRIBE", ws_topic)
         cfg_data = self._require_config(cfg_res.get("data", {}), "system")
-        if device_name is not None:
-            cfg_data["devname"] = device_name
-        if periodic_restart is not None:
-            cfg_data["periodRestartEnable"] = periodic_restart
-        if restart_period is not None:
-            cfg_data["periodRestartPeriod"] = restart_period
-        if syslog_enable is not None:
-            cfg_data["syslogEnable"] = syslog_enable
-        if syslog_server is not None:
-            cfg_data["syslogServer"] = syslog_server
-        if syslog_port is not None:
-            cfg_data["syslogPort"] = syslog_port
-
-        ws_type = "SET"
-        _ = ws_api.send_request(self, ws_type, ws_topic, cfg_data)
+        cfg_data.update({key: value for key, value in changes.items() if value is not None})
+        _ = ws_api.send_request(self, "SET", ws_topic, cfg_data)
 
     @override
     def get_system_settings(self) -> dict[str, Any]:
