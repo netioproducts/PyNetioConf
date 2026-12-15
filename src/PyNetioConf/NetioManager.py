@@ -70,13 +70,14 @@ class NetioManager:
             By default neither the device's certificate nor its host name is checked. The library's other HTTPS
             connections, on firmware older than 5.1.0 and for the uploads on 5.1.x, never check them.
 
-            - ssl_context (ssl.SSLContext): used as it is, in place of the settings below.
+            - ssl_context (ssl.SSLContext): used as it is, in place of the settings below. None is as not given.
             - ssl_cert_reqs (ssl.VerifyMode): whether the certificate is checked, ssl.CERT_NONE by default.
             - ssl_check_hostname (bool): whether the host name is checked, False by default. True needs ssl_cert_reqs
               ssl.CERT_REQUIRED or ssl.CERT_OPTIONAL.
             - ssl_ca_certs (str): a file of CA certificates to check the certificate against.
             - ssl_ca_cert_path (str): a directory of CA certificates, the capath of load_verify_locations().
             - ssl_certfile, ssl_keyfile, ssl_password (str): a client certificate, its key and the key's password.
+              Without ssl_keyfile the key is in ssl_certfile.
             - ssl_ciphers (str): the cipher suites, in OpenSSL's format.
             - ssl_ecdh_curve (str): the curve for the ECDH key exchange.
 
@@ -95,7 +96,15 @@ class NetioManager:
             The host holds a scheme, a path or a port, or the port isn't a whole number from 1 to 65535; nothing is
             sent. Or, after connecting, the device's firmware has a major version other than 2 to 5.
         ValueError
-            The host has one colon without a number after it, such as 'device:abc'. Nothing is sent.
+            The host has one colon without a number after it, such as 'device:abc'. Or an ssl_* argument can't be
+            used: ssl_keyfile or ssl_password without ssl_certfile, an unknown ssl_ecdh_curve, or ssl_check_hostname
+            True without a certificate check. Nothing is sent.
+        TypeError
+            ssl_check_hostname isn't a bool, ssl_cert_reqs isn't an ssl.VerifyMode, or ssl_ecdh_curve isn't a str.
+            Nothing is sent.
+        ssl.SSLError, OSError
+            The ciphers of ssl_ciphers, or a file of ssl_ca_certs, ssl_certfile or ssl_keyfile, can't be used. Nothing
+            is sent.
         AuthError
             Firmware 5.x refuses the login.
         CommunicationError

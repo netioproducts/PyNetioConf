@@ -67,6 +67,13 @@ Changes up to 0.2.0 are in [CHANGELOG.txt](CHANGELOG.txt), in an older format.
 
 ### Changed
 
+- `init_device()` raises for an `ssl_*` argument it can't use, instead of taking the device for firmware 4.x:
+  `TypeError` for an `ssl_check_hostname` that isn't a bool, an `ssl_cert_reqs` that isn't an `ssl.VerifyMode` or an
+  `ssl_ecdh_curve` that isn't a str; `ValueError` for `ssl_keyfile` or `ssl_password` without `ssl_certfile`, an
+  unknown curve, or `ssl_check_hostname` True without a certificate check; `ssl.SSLError` or `OSError` for ciphers or
+  files that can't be used. This breaks code that passed such arguments: `ssl_check_hostname` and `ssl_cert_reqs` of
+  another type were ignored before.
+- `ssl_password` without `ssl_keyfile` is the password of a key inside `ssl_certfile`; it was ignored before.
 - `NetioManager.init_device()` returns the device object the manager already has for a device it is connected to as
   the same user over the same scheme, in place of a second object and session: for the same host and port, and on
   firmware 5.1.0 and newer for the same device under another address, by its serial number. A changed password logs
@@ -168,6 +175,9 @@ Changes up to 0.2.0 are in [CHANGELOG.txt](CHANGELOG.txt), in an older format.
 
 ### Fixed
 
+- HTTPS connections offer `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` by default; it was missing from the default cipher
+  suites.
+- `ssl_context=None` uses the TLS settings built from the other `ssl_*` arguments, as when it isn't given.
 - The waits for the restart after `set_server_settings()` and `import_config()` grow on Wi-Fi, over HTTPS and with a
   slow device, as the pauses between requests do.
 - `update_firmware()` waits until the device has restarted, up to 180 s after the upload, instead of a fixed 20 to
