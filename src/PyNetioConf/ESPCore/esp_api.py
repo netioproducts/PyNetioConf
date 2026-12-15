@@ -5,7 +5,7 @@ HTTP requests to a device: the JSON API of firmware 2.x to 4.x, file uploads and
 import io
 import json
 import logging
-from typing import Any
+from typing import Any, NamedTuple
 
 import requests
 
@@ -15,6 +15,20 @@ from ..netio_device import NETIODevice
 logger = logging.getLogger(__name__)
 
 JSON_HEADERS = {"Content-Type": "application/json"}
+HTTP_ERROR_FROM = 400
+FAILED = "failed"
+CONFIG_LOG_MESSAGE = "Uploading config file to {url}."
+
+UploadContent = str | bytes | io.IOBase
+
+
+class _Form(NamedTuple):
+    """The multipart form of one upload."""
+
+    log_message: str
+    files: dict[str, Any]
+    headers: dict[str, str] | None = None
+    uses_timeout: bool = True
 
 
 class NoUploadReply(CommunicationError):
@@ -174,6 +188,70 @@ def _ssl_upload_type(url_path: str, host: str) -> str:
     raise CommunicationError(f"Unknown certificate upload path {url_path} on device {host}")
 
 
+def _common_form(fw_object: NETIODevice, url_path: str, file: UploadContent) -> _Form:
+    """The form of a firmware, certificate, key or other file upload, the same in the first and the second upload."""
+    if url_path == "/upload/firmware":
+        return _Form("Uploading firmware to {url}", {"file": file})
+    if "upload/ssl/" in url_path:
+        filetype = _ssl_upload_type(url_path, fw_object.host)
+        return _Form(
+            "Uploading a key or certificate to {url}",
+            {"file": ("file", file, filetype)},
+            headers={"Content-Disposition": 'form-data; name="file"; filename="file"'},
+        )
+    return _Form("Uploading generic file to {url}", {"file": file})
+
+
+def _first_form(fw_object: NETIODevice, url_path: str, file: UploadContent) -> _Form:
+    """The form of the first upload to url_path."""
+    if url_path == "/upload/config":
+        return _Form(
+            CONFIG_LOG_MESSAGE,
+            {"sessionId": (None, fw_object.session_id), "data": ("config.json", file, "application/json")},
+            headers={"DNT": "1"},
+            uses_timeout=False,
+        )
+    return _common_form(fw_object, url_path, file)
+
+
+def _second_form(fw_object: NETIODevice, url_path: str, file: UploadContent) -> _Form:
+    """The form of the upload to url_path after the new login."""
+    if url_path == "/upload/config":
+        return _Form(
+            CONFIG_LOG_MESSAGE,
+            {"sessionId": fw_object.session_id, "data": ("config.json", file, "application/json")},
+            headers={"DNT": "1"},
+            uses_timeout=False,
+        )
+    if url_path == "/cfgimport":
+        return _Form(CONFIG_LOG_MESSAGE, {"file": ("config.json", file, "application/json")}, uses_timeout=False)
+    return _common_form(fw_object, url_path, file)
+
+
+def _post_form(session: requests.Session, url: str, form: _Form, timeout: int) -> requests.Response:
+    """Posts form to url and returns the response; a form that doesn't use the timeout waits without limit."""
+    logger.debug(form.log_message.format(url=url))
+    return session.post(
+        url=url,
+        files=form.files,
+        headers=form.headers,
+        timeout=timeout if form.uses_timeout else None,
+        verify=False,
+    )
+
+
+def _upload_status(response: requests.Response) -> str:
+    """The status in an upload's reply: FAILED when its JSON has none, "unknown" when the reply isn't JSON."""
+    try:
+        status: str = response.json()["status"]
+    except KeyError:
+        status = FAILED
+    except requests.exceptions.JSONDecodeError:
+        status = "unknown"
+    logger.debug(f"File upload status: {status}")
+    return status
+
+
 def send_file(
     fw_object: NETIODevice, url_path: str, file: str | bytes | io.IOBase, timeout: int = 600
 ) -> requests.Response:
@@ -209,106 +287,34 @@ def send_file(
     requests.exceptions.ReadTimeout
         The response didn't come within timeout seconds.
     """
-    netio_host = f"{base_url(fw_object)}{url_path}"
+    url = f"{base_url(fw_object)}{url_path}"
 
     session = requests.Session()
     session.cookies.update({"sessionId": fw_object.session_id})
 
     try:
-        if url_path == "/upload/config":
-            logger.debug(f"Uploading config file to {netio_host}.")
-            response = session.post(
-                netio_host,
-                files={
-                    "sessionId": (None, fw_object.session_id),
-                    "data": ("config.json", file, "application/json"),
-                },
-                headers={"DNT": "1"},
-                verify=False,
-            )
-        elif url_path == "/upload/firmware":
-            logger.debug(f"Uploading firmware to {netio_host}")
-            response = session.post(url=netio_host, files={"file": file}, timeout=timeout, verify=False)
-        elif "upload/ssl/" in url_path:
-            filetype = _ssl_upload_type(url_path, fw_object.host)
-            logger.debug(f"Uploading a key or certificate to {netio_host}")
-            response = session.post(
-                url=netio_host,
-                files={"file": ("file", file, filetype)},
-                headers={"Content-Disposition": 'form-data; name="file"; filename="file"'},
-                timeout=timeout,
-                verify=False,
-            )
-        else:
-            logger.debug(f"Uploading generic file to {netio_host}")
-            response = session.post(url=netio_host, files={"file": file}, timeout=timeout, verify=False)
+        response = _post_form(session, url, _first_form(fw_object, url_path, file), timeout)
     except requests.exceptions.ConnectionError:
         logger.error(f"Cannot connect to device {fw_object.host}")
         raise NoUploadReply("Cannot connect to device")
 
-    if response.status_code >= 400:
+    if response.status_code >= HTTP_ERROR_FROM:
         raise CommunicationError(
             f"Device {fw_object.host} refused the upload to {url_path} with HTTP {response.status_code}: "
             f"{response.text[:200]}"
         )
+    if _upload_status(response) != FAILED:
+        return response
 
+    logger.error("Upload failed, logging out, retrying.")
+    if check_connectivity(fw_object) == -1:
+        raise CommunicationError("Couldn't connect to device after a failed request.")
+    fw_object.login(fw_object.username, fw_object.password, logout=True)
     try:
-        response_status: str = response.json()["status"]
-    except KeyError:
-        response_status = "failed"
-    except requests.exceptions.JSONDecodeError:
-        response_status = "unknown"
-    logger.debug(f"File upload status: {response_status}")
-
-    if response_status == "failed":
-        logger.error("Upload failed, logging out, retrying.")
-        if check_connectivity(fw_object) != -1:
-            fw_object.login(fw_object.username, fw_object.password, logout=True)
-        else:
-            raise CommunicationError("Couldn't connect to device after a failed request.")
-        try:
-            if url_path == "/upload/config":
-                logger.debug(f"Uploading config file to {netio_host}.")
-                response = session.post(
-                    netio_host,
-                    files={
-                        "sessionId": fw_object.session_id,
-                        "data": ("config.json", file, "application/json"),
-                    },
-                    headers={"DNT": "1"},
-                    verify=False,
-                )
-            elif url_path == "/cfgimport":
-                logger.debug(f"Uploading config file to {netio_host}.")
-                response = session.post(
-                    netio_host,
-                    files={"file": ("config.json", file, "application/json")},
-                    verify=False,
-                )
-            elif url_path == "/upload/firmware":
-                logger.debug(f"Uploading firmware to {netio_host}")
-                response = session.post(url=netio_host, files={"file": file}, timeout=timeout, verify=False)
-            elif "upload/ssl/" in url_path:
-                filetype = _ssl_upload_type(url_path, fw_object.host)
-                logger.debug(f"Uploading a key or certificate to {netio_host}")
-                response = session.post(
-                    url=netio_host,
-                    files={"file": ("file", file, filetype)},
-                    headers={"Content-Disposition": 'form-data; name="file"; filename="file"'},
-                    timeout=timeout,
-                    verify=False,
-                )
-            else:
-                logger.debug(f"Uploading generic file to {netio_host}")
-                response = session.post(url=netio_host, files={"file": file}, timeout=timeout, verify=False)
-        except requests.exceptions.ConnectionError:
-            logger.error(f"Cannot connect to device {fw_object.host}.")
-            raise CommunicationError("Cannot connect to device.")
-        if response == "failed":
-            logger.error("Could not send file to device.")
-            raise CommunicationError("Cannot send file to device.")
-
-    return response
+        return _post_form(session, url, _second_form(fw_object, url_path, file), timeout)
+    except requests.exceptions.ConnectionError:
+        logger.error(f"Cannot connect to device {fw_object.host}.")
+        raise CommunicationError("Cannot connect to device.")
 
 
 def get_file(
