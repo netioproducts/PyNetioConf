@@ -13,6 +13,7 @@ import sys
 from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from enum import StrEnum
 from time import monotonic, perf_counter, sleep
 from xml.etree.ElementTree import Element
@@ -495,6 +496,18 @@ def _auth_or_current(auth: tuple[str, str] | None, current: dict[str, Any], pref
     if auth is not None:
         return auth
     return current[f"{prefix}Username"], current[f"{prefix}Password"]
+
+
+@dataclass
+class _DefaultsWait:
+    """What the wait for a device that loads its defaults has seen so far."""
+
+    requested: float
+    """The perf_counter() time at which the device accepted the request."""
+    went_down: bool = False
+    last_error: Exception | None = None
+    seen_not_installed: float | None = None
+    """The perf_counter() time of the last login that found the device not installed."""
 
 
 class ESP500Device(NETIODevice):
@@ -2597,63 +2610,98 @@ class ESP500Device(NETIODevice):
         Waits until the device has restarted with the default configuration and logs in as admin with the default
         password. requested is the perf_counter() time at which the device accepted the request.
 
+        Raises
+        ------
+        AuthError
+            The device refused the default password after it had been down.
+        CommunicationError
+            The device wasn't back within LOAD_DEFAULTS_TIMEOUT seconds, or came back with other users than admin.
+        """
+        sleep(LOAD_DEFAULTS_GRACE_PERIOD)
+        wait = _DefaultsWait(requested)
+        while True:
+            if self._default_login(wait):
+                if self._defaults_installed(wait):
+                    self._take_default_session()
+                    return
+                self.logout()
+                wait.last_error = None
+            if perf_counter() - requested > LOAD_DEFAULTS_TIMEOUT:
+                raise CommunicationError(self._defaults_timeout_message(wait))
+            sleep(LOAD_DEFAULTS_RETRY_INTERVAL)
+
+    def _default_login(self, wait: _DefaultsWait) -> bool:
+        """Logs in as admin with the default password and returns whether the device took it; a failure goes to wait."""
+        try:
+            self.login(DEFAULT_USERNAME, DEFAULT_PASSWORD)
+        except CommunicationError as e:
+            wait.went_down = True
+            wait.last_error = e
+            return False
+        except DeviceError as e:
+            # A device still writing the defaults answers the login's HELO with an error (5.1.3)
+            wait.last_error = e
+            return False
+        except AuthError as e:
+            # Until the restart the device still has the old configuration, where admin can have another password.
+            # These logins are retried on purpose, a refusal only counts once the device has been down.
+            if wait.went_down:
+                raise
+            wait.last_error = e
+            return False
+        return True
+
+    def _defaults_installed(self, wait: _DefaultsWait) -> bool:
+        """
+        Whether the logged-in device has finished installing the default configuration.
+
         The first boot with the default configuration isn't the last one: once the device has a network address it marks
         itself installed and restarts again. It is done when it reports installed and has either restarted since it was
         seen not installed, or has been up for LOAD_DEFAULTS_SETTLE_UPTIME seconds.
         """
-        sleep(LOAD_DEFAULTS_GRACE_PERIOD)
-        went_down = False
-        last_error: Exception | None = None
-        seen_not_installed: float | None = None
-        while True:
-            try:
-                self.login(DEFAULT_USERNAME, DEFAULT_PASSWORD)
-            except CommunicationError as e:
-                went_down = True
-                last_error = e
-            except DeviceError as e:
-                # A device still writing the defaults answers the login's HELO with an error (5.1.3)
-                last_error = e
-            except AuthError as e:
-                # Until the restart the device still has the old configuration, where admin can have another password.
-                # These logins are retried on purpose, a refusal only counts once the device has been down.
-                if went_down:
-                    raise
-                last_error = e
-            else:
-                # Without a restart since a point in time, the uptime is at least the time since then, less up to 1 s
-                # because the device counts whole seconds. A busy device reports it late, which only makes it smaller.
-                uptime = self.get_uptime()
-                # A login before the first restart reaches the old configuration
-                if uptime < perf_counter() - requested - 1:
-                    if not self.get_system_info()["installed"]:
-                        seen_not_installed = perf_counter()
-                    elif (
-                        seen_not_installed is not None and uptime < perf_counter() - seen_not_installed - 1
-                    ) or uptime >= LOAD_DEFAULTS_SETTLE_UPTIME:
-                        self.user_permissions = self.get_user_privileges(DEFAULT_USERNAME)
-                        # The device can come back with its old configuration, when it restarted before loading the
-                        # defaults
-                        users = self.get_users()
-                        if set(users) != {DEFAULT_USERNAME}:
-                            raise CommunicationError(
-                                f"Device {self.host} came back without the default configuration, its users are {users}"
-                            )
-                        self.logger.info(f"Device {self.host} is back with the default configuration")
-                        return
-                self.logout()
-                last_error = None
-            if perf_counter() - requested > LOAD_DEFAULTS_TIMEOUT:
-                detail = (
-                    f"last login attempt: {last_error}"
-                    if last_error
-                    else "it still had the old configuration or hadn't finished installing the default one"
-                )
-                raise CommunicationError(
-                    f"Device {self.host} wasn't back with the default configuration {LOAD_DEFAULTS_TIMEOUT} seconds "
-                    f"after loading it, {detail}"
-                )
-            sleep(LOAD_DEFAULTS_RETRY_INTERVAL)
+        # Without a restart since a point in time, the uptime is at least the time since then, less up to 1 s
+        # because the device counts whole seconds. A busy device reports it late, which only makes it smaller.
+        uptime = self.get_uptime()
+        if uptime >= perf_counter() - wait.requested - 1:
+            # A login before the first restart reaches the old configuration
+            return False
+        if not self.get_system_info()["installed"]:
+            wait.seen_not_installed = perf_counter()
+            return False
+        restarted_since_not_installed = (
+            wait.seen_not_installed is not None and uptime < perf_counter() - wait.seen_not_installed - 1
+        )
+        return restarted_since_not_installed or uptime >= LOAD_DEFAULTS_SETTLE_UPTIME
+
+    def _take_default_session(self) -> None:
+        """
+        Reads admin's permissions for the session after the defaults.
+
+        Raises
+        ------
+        CommunicationError
+            The device has other users than admin: it restarted before loading the defaults and has its old
+            configuration.
+        """
+        self.user_permissions = self.get_user_privileges(DEFAULT_USERNAME)
+        users = self.get_users()
+        if set(users) != {DEFAULT_USERNAME}:
+            raise CommunicationError(
+                f"Device {self.host} came back without the default configuration, its users are {users}"
+            )
+        self.logger.info(f"Device {self.host} is back with the default configuration")
+
+    def _defaults_timeout_message(self, wait: _DefaultsWait) -> str:
+        """The error message for a device that wasn't back with the default configuration in time."""
+        detail = (
+            f"last login attempt: {wait.last_error}"
+            if wait.last_error
+            else "it still had the old configuration or hadn't finished installing the default one"
+        )
+        return (
+            f"Device {self.host} wasn't back with the default configuration {LOAD_DEFAULTS_TIMEOUT} seconds "
+            f"after loading it, {detail}"
+        )
 
     @override
     def get_ethernet_settings(self) -> dict[str, Any]:
