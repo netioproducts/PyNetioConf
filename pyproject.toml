@@ -83,5 +83,5 @@ max-nested-blocks = 3
 "src/PyNetioConf/ESPCore/esp_api.py" = ["C901", "PLR0912", "PLR0915", "PLR2004"]
 "src/PyNetioConf/ESPCore/esp_device.py" = ["C901", "PLR2004"]
 "src/PyNetioConf/ESPCore/esp_device_init.py" = ["C901", "PLR0912", "PLR0915", "PLR2004"]
-"src/PyNetioConf/ESPCore/ws_api.py" = ["C901", "PLR0912", "PLR0915", "PLR1702", "PLR2004", "SIM102"]
+"src/PyNetioConf/ESPCore/ws_api.py" = ["PLR1702"]
 "src/PyNetioConf/NetioManager.py" = ["PLR2004"]

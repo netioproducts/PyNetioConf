@@ -10,6 +10,7 @@ import logging
 import math
 import random
 from collections.abc import Callable, Generator
+from dataclasses import dataclass
 from functools import partial
 from io import BufferedIOBase
 from time import monotonic, perf_counter, sleep, time
@@ -31,6 +32,11 @@ from ..netio_device import NETIODevice
 from .ws_transport import Connection, WebSocketClosedError, WebSocketTimeoutError
 
 logger = logging.getLogger(__name__)
+
+# Major and minor of the first firmware that reads a topic with GET; older firmware reads with SUBSCRIBE
+GET_READS_FROM = (5, 4)
+# The request that restarts the device, which ends the connection without a reply
+RESET_TOPIC = "system/reset"
 
 
 def _check_reply(reply: dict[str, Any], host: str, ws_type: str, topic: str | None) -> None:
@@ -287,7 +293,7 @@ def send_request(
     """
     # One request at a time on a device's connection: the keep-alive runs in a thread of its own
     with device._ws_lock:
-        return _send_request(device, ws_type, ws_topic, ws_data, resend, raw=False)
+        return _send_request(device, ws_type, ws_topic, ws_data, resend=resend, raw=False)
 
 
 def _raw_request(
@@ -307,7 +313,7 @@ def _raw_request(
     Raises what send_request() raises.
     """
     with device._ws_lock:
-        reply = _send_request(device, ws_type, ws_topic, ws_data, resend, raw=True)
+        reply = _send_request(device, ws_type, ws_topic, ws_data, resend=resend, raw=True)
         if ws_topic and ws_type == "SUBSCRIBE":
             device._subscriptions.add(ws_topic)
         elif ws_topic and ws_type == "UNSUBSCRIBE":
@@ -315,89 +321,145 @@ def _raw_request(
         return reply
 
 
+class _Sent(NamedTuple):
+    """A request that went out: the connection it went out on, the pause it needs after it, and when it was sent."""
+
+    ws: Connection
+    delay: float
+    started: float
+
+
+@dataclass
+class _Reconnects:
+    """The reconnecting of one request: when it gives up, and when its last login started. perf_counter() values."""
+
+    deadline: float | None = None
+    last_attempt: float | None = None
+
+
+def _reads_with_get(device: NETIODevice) -> bool:
+    """Returns whether the device's firmware reads a topic with GET. False while the version isn't known."""
+    return bool(device.version) and device.version[:2] >= GET_READS_FROM
+
+
+def _request(ws_type: str, request_id: int, ws_topic: str | None, ws_data: dict[str, Any] | None) -> dict[str, Any]:
+    """Returns the request message, without a topic or data when there is none."""
+    request: dict[str, Any] = {"type": ws_type, "reqId": request_id}
+    if ws_topic:
+        request["topic"] = ws_topic
+    if ws_data:
+        request["data"] = ws_data
+    return request
+
+
+def _send(device: NETIODevice, request: dict[str, Any]) -> _Sent:
+    """
+    Sends the request on the device's connection, logging in first when there is none.
+
+    Raises
+    ------
+    ConnectionError
+        The login left the device without a connection.
+    """
+    if device.ws is None:
+        device.login(device.username, device.password)
+    if device.ws is None:
+        raise ConnectionError("Couldn't establish a WebSocket connection")
+    # The device needs a pause after every request
+    delay = WS_EXECUTION_DELAY * _delay_factor(device)
+    started = perf_counter()
+    device.ws.send(json.dumps(request, ensure_ascii=False))
+    return _Sent(device.ws, delay, started)
+
+
+def _await_reply(
+    device: NETIODevice, sent: _Sent, request_id: int, ws_topic: str | None, *, unsubscribe: bool
+) -> dict[str, Any]:
+    """
+    Keeps the pause after a request that went out and returns its reply. With unsubscribe, an UNSUBSCRIBE of the topic
+    goes out in between, with its own pause. The reply's latency, without the pauses, goes to the device's record.
+    """
+    # The pauses aren't the device's response time
+    paused = sent.delay
+    sleep(sent.delay)
+    device.ws_req_id += 1
+
+    # Right after the SUBSCRIBE, so the device sends as few events as possible before the subscription ends
+    if unsubscribe:
+        unsubscribe_request = _request("UNSUBSCRIBE", device.ws_req_id, ws_topic, None)
+        logger.debug(f"Sending request to {device.host} with payload {unsubscribe_request}")
+        sent.ws.send(json.dumps(unsubscribe_request, ensure_ascii=False))
+        paused += sent.delay
+        sleep(sent.delay)
+        device.ws_req_id += 1
+
+    reply = _receive(sent.ws, request_id, device.host, device)
+    device._latency.record(max(perf_counter() - sent.started - paused, 0.0))
+    return reply
+
+
+def _reconnect_after_drop(device: NETIODevice, reconnects: _Reconnects) -> None:
+    """
+    Logs back in after the connection dropped under a request, most likely because the device restarted or dropped
+    off the network. The first drop starts WS_RECONNECT_TIMEOUT seconds, after which the connection counts as lost.
+
+    Raises
+    ------
+    CommunicationError
+        The connection still drops after that time, or no login succeeded within it.
+    AuthError
+        The device refused the login.
+    """
+    if reconnects.deadline is None:
+        reconnects.deadline = perf_counter() + WS_RECONNECT_TIMEOUT
+    elif perf_counter() >= reconnects.deadline:
+        raise CommunicationError(f"Connection to {device.host} kept dropping for {WS_RECONNECT_TIMEOUT} seconds.")
+    reconnects.last_attempt = _reconnect(device, reconnects.deadline, reconnects.last_attempt)
+
+
 def _send_request(
-    device: NETIODevice, ws_type: str, ws_topic: str | None, ws_data: dict[str, Any] | None, resend: bool, raw: bool
+    device: NETIODevice,
+    ws_type: str,
+    ws_topic: str | None,
+    ws_data: dict[str, Any] | None,
+    *,
+    resend: bool,
+    raw: bool,
 ) -> dict[str, Any]:
     """send_request() and _raw_request() once the device's connection is this thread's."""
     if device.ws is None:
         device.login(device.username, device.password)
 
-    if device.version and not raw:
-        if (device.version[0] > 5 or (device.version[0] == 5 and device.version[1] >= 4)) and ws_type == "SUBSCRIBE":
-            ws_type = "GET"
-
-    request: dict[str, Any] = {"type": ws_type, "reqId": device.ws_req_id}
-    unsubscribe_needed = False
-    expected_request_id = device.ws_req_id
+    if ws_type == "SUBSCRIBE" and not raw and _reads_with_get(device):
+        ws_type = "GET"
+    request = _request(ws_type, device.ws_req_id, ws_topic, ws_data)
+    request_id: int = request["reqId"]
     # A read by SUBSCRIBE ends its subscription at once, unless the topic is held: the UNSUBSCRIBE would end that too
-    if ws_type == "SUBSCRIBE" and not raw and ws_topic not in device._subscriptions:
-        unsubscribe_needed = True
-    if ws_topic:
-        request["topic"] = ws_topic
-    if ws_data:
-        request["data"] = ws_data
+    unsubscribe = ws_type == "SUBSCRIBE" and not raw and ws_topic not in device._subscriptions
     # How the messages below name the request
     request_name = ws_type if ws_topic is None else f"{ws_type} of {ws_topic}"
     logger.debug(f"Sending request to {device.host} with payload {request}")
-    reconnect_deadline: float | None = None
-    last_reconnect: float | None = None
-    sent = False
+    reconnects = _Reconnects()
+    went_out = False
     while True:
         try:
-            if device.ws is None:
-                device.login(device.username, device.password)
-            if device.ws is None:
-                raise ConnectionError("Couldn't establish a WebSocket connection")
-            sent = False
-            # The device needs a pause after every request
-            delay = WS_EXECUTION_DELAY * _delay_factor(device)
-            started = perf_counter()
-            device.ws.send(json.dumps(request, ensure_ascii=False))
-            sent = True
-            # The pauses below aren't the device's response time
-            paused = delay
-            sleep(delay)
-            device.ws_req_id += 1
-
-            # Right after the SUBSCRIBE, so the device sends as few events as possible before the subscription ends
-            if unsubscribe_needed:
-                unsubscribe_request: dict[str, Any] = {
-                    "type": "UNSUBSCRIBE",
-                    "reqId": device.ws_req_id,
-                }
-                if ws_topic:
-                    unsubscribe_request["topic"] = ws_topic
-                logger.debug(f"Sending request to {device.host} with payload {unsubscribe_request}")
-                device.ws.send(json.dumps(unsubscribe_request, ensure_ascii=False))
-                paused += delay
-                sleep(delay)
-                device.ws_req_id += 1
-
-            reply = _receive(device.ws, expected_request_id, device.host, device)
-
-            device._latency.record(max(perf_counter() - started - paused, 0.0))
+            went_out = False
+            sent = _send(device, request)
+            went_out = True
+            reply = _await_reply(device, sent, request_id, ws_topic, unsubscribe=unsubscribe)
             _check_reply(reply, device.host, ws_type, ws_topic)
             return reply
         except WebSocketClosedError:
-            # Most likely the device restarted or dropped off the network. Reconnects for WS_RECONNECT_TIMEOUT seconds,
-            # then takes the connection for lost.
-            if reconnect_deadline is None:
-                reconnect_deadline = perf_counter() + WS_RECONNECT_TIMEOUT
-            elif perf_counter() >= reconnect_deadline:
-                raise CommunicationError(
-                    f"Connection to {device.host} kept dropping for {WS_RECONNECT_TIMEOUT} seconds."
-                )
-            last_reconnect = _reconnect(device, reconnect_deadline, last_reconnect)
+            _reconnect_after_drop(device, reconnects)
             # A reset that went out ends the connection without a reply. One the drop stopped from going out, on a
             # connection that was already dead, is sent again like any other request.
-            if ws_topic == "system/reset" and sent:
+            if ws_topic == RESET_TOPIC and went_out:
                 return {}
-            if sent and not resend:
+            if went_out and not resend:
                 raise CommunicationError(
                     f"The connection to {device.host} dropped after the {request_name} was sent, so the device "
                     "probably restarted on it. The request wasn't sent again."
                 )
-            continue
         except (AuthError, DeviceError):
             # A refused login, or a request the device refused, is not a communication problem
             raise
