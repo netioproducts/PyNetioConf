@@ -36,6 +36,7 @@ from ..constants import (
     OutputAction,
     OutputPowerUpState,
 )
+from ..deprecation import positional_deprecated
 from ..exceptions import (
     CommunicationError,
     DeviceError,
@@ -73,6 +74,7 @@ class ESP540Device(ESP530Device):
         password: str,
         sn_number: str,
         hostname: str,
+        *,
         keep_alive: bool = True,
         netio_manager: NetioManager | None = None,
         use_https: bool = False,
@@ -308,6 +310,7 @@ class ESP540Device(ESP530Device):
         self,
         output_id: int,
         default_state: str | None = None,
+        *,
         is_schedule_active: bool | None = None,
         output_name: str | None = None,
         power_up_interval: int | None = None,
@@ -402,6 +405,7 @@ class ESP540Device(ESP530Device):
         reset_delay: int | None = None,
         members: list[dict[str, int]] | None = None,
         schedule_id: int | None = None,
+        *,
         is_schedule_active: bool | None = None,
     ) -> None:
         """Sends the group's config, the fields not given as the device has them."""
@@ -457,7 +461,8 @@ class ESP540Device(ESP530Device):
 
     @override
     @experimental("output groups", "5.4.0")
-    def set_output_group_schedule(self, group_id: int, schedule_id: int, enabled: bool | None = None) -> None:
+    @positional_deprecated("enabled")
+    def set_output_group_schedule(self, group_id: int, schedule_id: int, *, enabled: bool | None = None) -> None:
         self._check_group_index(group_id)
         if isinstance(schedule_id, bool) or not isinstance(schedule_id, int) or not 0 <= schedule_id <= SCHEDULE_ID_MAX:
             raise InvalidParameterValueError(
@@ -472,12 +477,15 @@ class ESP540Device(ESP530Device):
 
     @override
     @experimental("output groups", "5.4.0")
-    def set_output_group_schedule_by_name(self, group_id: int, schedule_name: str, enabled: bool | None = None) -> None:
+    @positional_deprecated("enabled")
+    def set_output_group_schedule_by_name(
+        self, group_id: int, schedule_name: str, *, enabled: bool | None = None
+    ) -> None:
         self._check_group_index(group_id)
         if enabled is not None:
             _check_enabled(enabled)
         self.logger.debug(f"Setting output group {group_id} schedule to '{schedule_name}' on {self.host}")
-        self.set_output_group_schedule(group_id, self.get_schedule_id(schedule_name), enabled)
+        self.set_output_group_schedule(group_id, self.get_schedule_id(schedule_name), enabled=enabled)
 
     @override
     @experimental("NBUS", "5.4.0")
@@ -504,7 +512,8 @@ class ESP540Device(ESP530Device):
 
     @override
     @experimental("NBUS", "5.4.0")
-    def set_nbus_settings(self, enabled: bool | None = None, role: NbusRole | None = None) -> None:
+    @positional_deprecated("enabled", "role")
+    def set_nbus_settings(self, *, enabled: bool | None = None, role: NbusRole | None = None) -> None:
         if enabled is not None and not isinstance(enabled, bool):
             raise InvalidParameterValueError(f"enabled has to be True or False, not {enabled!r}")
         # The firmware takes any role, and acts as a slave on all but master

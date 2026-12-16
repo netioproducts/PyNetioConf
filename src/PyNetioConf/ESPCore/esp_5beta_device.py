@@ -42,7 +42,7 @@ class ESP5BetaDevice(ESP400Device):
     ):
         self.use_https = use_https
         super().__init__(
-            host, username, password, sn_number, hostname, keep_alive, netio_manager
+            host, username, password, sn_number, hostname, keep_alive=keep_alive, netio_manager=netio_manager
         )
 
         # Backporting these to the beta so it can remain compatible with ws_api for as long as possible

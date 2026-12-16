@@ -105,6 +105,7 @@ def send_request(
     data: dict[str, Any] | None = None,
     timeout: int = 60,
     endpoint: str = "api",
+    *,
     close: bool = False,
 ) -> requests.Response:
     """

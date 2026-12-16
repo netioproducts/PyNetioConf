@@ -8,7 +8,7 @@ import re
 import ssl
 from dataclasses import dataclass
 from time import sleep
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Optional, TypedDict
 
 from ..constants import WS_DEFAULT_TIMEOUT
 from ..exceptions import AuthError, CommunicationError, InvalidParameterValueError
@@ -28,9 +28,17 @@ if TYPE_CHECKING:
 
     HttpDeviceClass = type[ESP200Device] | type[ESP300Device] | type[ESP400Device]
     WsDeviceClass = type[ESP500Device] | type[ESP520Device] | type[ESP530Device] | type[ESP540Device]
-    # What every device class takes first: host, username, password, serial number, hostname, keep_alive, the
-    # manager and use_https
-    DeviceArguments = tuple[str, str, str, str, str, bool, NetioManager, bool]
+    # What every device class takes first: host, username, password, serial number and hostname
+    DeviceArguments = tuple[str, str, str, str, str]
+
+
+class DeviceFlags(TypedDict):
+    """What every device class takes by keyword."""
+
+    keep_alive: bool
+    netio_manager: "NetioManager"
+    use_https: bool
+
 
 logger = logging.getLogger(__name__)
 
@@ -223,7 +231,7 @@ def _setup_ssl(**kwargs: Any) -> tuple[ssl.SSLContext, dict[str, Any]]:
 
 
 def _try_connect_websocket(
-    host: str, use_https: bool, try_count: int, port: int | None = None, ssl_options: dict[str, Any] | None = None
+    host: str, *, use_https: bool, try_count: int, port: int | None = None, ssl_options: dict[str, Any] | None = None
 ) -> Connection:
     """
     Opens a WebSocket connection to the device, over HTTPS with the TLS settings of ssl_options, in up to try_count
@@ -258,7 +266,7 @@ def _try_connect_websocket(
     for attempt in range(try_count):
         logger.debug(f"{host} WebSocket connection attempt {attempt + 1}/{try_count}")
         try:
-            ws = connect_device(host, use_https, ssl_options if use_https else None, port)
+            ws = connect_device(host, use_https=use_https, ssl_options=ssl_options if use_https else None, port=port)
             logger.debug(f"Successfully connected to {host}")
             break
         except Exception as e:
@@ -337,7 +345,9 @@ def _connect_and_log_in(
     ssl_options = _setup_ssl(**options)[1]
     connection: Connection | None = None
     try:
-        connection = _try_connect_websocket(host, use_https, try_count, port, ssl_options)
+        connection = _try_connect_websocket(
+            host, use_https=use_https, try_count=try_count, port=port, ssl_options=ssl_options
+        )
         request_id = 0
         hello_response = ws_api.device_init_request(connection, request_id, "HELO", host)
         request_id += 1
@@ -398,7 +408,7 @@ def _ws_device_class(version: Version) -> "WsDeviceClass":
     return ESP500Device
 
 
-def _ws_device(session: _Session, arguments: "DeviceArguments", port: int | None) -> NETIODevice:
+def _ws_device(session: _Session, arguments: "DeviceArguments", flags: DeviceFlags, port: int | None) -> NETIODevice:
     """
     Returns the device object for firmware 5.x, on the session's connection. Firmware 5.0 gets ESP5BetaDevice, which
     opens a connection of its own, so the session's is closed first.
@@ -413,10 +423,11 @@ def _ws_device(session: _Session, arguments: "DeviceArguments", port: int | None
 
             ws_api.close_connection(connection)
             connection = None
-            return ESP5BetaDevice(*arguments)
+            return ESP5BetaDevice(*arguments, **flags)
         device_class = _ws_device_class(session.version)
         return device_class(
             *arguments,
+            **flags,
             ws_connection=connection,
             ws_req_id=session.request_id,
             is_ws_auth=True,
@@ -434,6 +445,7 @@ def initialize_esp(
     host: str,
     username: str,
     password: str,
+    *,
     keep_alive: bool = True,
     netio_manager: Optional["NetioManager"] = None,
     use_https: bool = False,
@@ -485,12 +497,15 @@ def initialize_esp(
     if netio_manager is None:
         raise InvalidParameterValueError
 
-    arguments: DeviceArguments = (host, username, password, "", "", keep_alive, netio_manager, use_https)
+    arguments: DeviceArguments = (host, username, password, "", "")
+    flags: DeviceFlags = {"keep_alive": keep_alive, "netio_manager": netio_manager, "use_https": use_https}
     session = _connect_and_log_in(host, username, password, use_https=use_https, port=port, options=kwargs)
     version = FALLBACK_VERSION if session is None else session.version
     http_class = _http_device_class(version[0])
     if http_class is not None:
-        return http_class(*arguments, port)
+        return http_class(
+            *arguments, keep_alive=keep_alive, netio_manager=netio_manager, use_https=use_https, port=port
+        )
     if session is None or version[0] != WS_MAJOR:
         raise InvalidParameterValueError(f"There is no firmware with major version {version[0]} supported")
-    return _ws_device(session, arguments, port)
+    return _ws_device(session, arguments, flags, port)

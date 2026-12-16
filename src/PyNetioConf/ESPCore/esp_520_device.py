@@ -71,6 +71,7 @@ class ESP520Device(ESP500Device):
         password: str,
         sn_number: str,
         hostname: str,
+        *,
         keep_alive: bool = True,
         netio_manager: NetioManager | None = None,
         use_https: bool = False,
@@ -205,7 +206,7 @@ class ESP520Device(ESP500Device):
     # Since 5.2.0 the upload topics reply with an uploadId, and the file goes over the WebSocket through upload/chunk
     @override
     def upload_mqtt_client_key(self, key: str) -> None:
-        content = _check_pem(key, True, "MQTT client key")
+        content = _check_pem(key, "MQTT client key", private_key=True)
         ws_type = "SET"
         ws_topic = "protocols/mqtt/clientkeyupload"
         ws_data: dict[str, Any] = {}
@@ -216,7 +217,7 @@ class ESP520Device(ESP500Device):
 
     @override
     def upload_mqtt_ca_certificate(self, ca: str) -> None:
-        content = _check_pem(ca, False, "MQTT CA certificate")
+        content = _check_pem(ca, "MQTT CA certificate", private_key=False)
         ws_type = "SET"
         ws_topic = "protocols/mqtt/cacertupload"
         ws_data: dict[str, Any] = {}
@@ -227,7 +228,7 @@ class ESP520Device(ESP500Device):
 
     @override
     def upload_mqtt_client_certificate(self, cert: str) -> None:
-        content = _check_pem(cert, False, "MQTT client certificate")
+        content = _check_pem(cert, "MQTT client certificate", private_key=False)
         ws_type = "SET"
         ws_topic = "protocols/mqtt/clientcertupload"
         ws_data: dict[str, Any] = {}
@@ -243,7 +244,7 @@ class ESP520Device(ESP500Device):
         ws_data: dict[str, Any] = {}
 
         with open(keyfile, "rb") as file:
-            content = _check_pem(file.read(), True, "HTTPS private key")
+            content = _check_pem(file.read(), "HTTPS private key", private_key=True)
         self.logger.debug(f"Uploading HTTPS private key to device {self.host}.")
         upload_id = ws_api.send_request(self, ws_type, ws_topic, ws_data)["data"]["uploadId"]
         ws_api.upload_file(self, io.BytesIO(content), upload_id)
@@ -255,7 +256,7 @@ class ESP520Device(ESP500Device):
         ws_data: dict[str, Any] = {}
 
         with open(certfile, "rb") as file:
-            content = _check_pem(file.read(), False, "HTTPS certificate")
+            content = _check_pem(file.read(), "HTTPS certificate", private_key=False)
         self.logger.debug(f"Uploading HTTPS certificate to device {self.host}.")
         upload_id = ws_api.send_request(self, ws_type, ws_topic, ws_data)["data"]["uploadId"]
         ws_api.upload_file(self, io.BytesIO(content), upload_id)

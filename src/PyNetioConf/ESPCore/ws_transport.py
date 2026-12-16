@@ -111,7 +111,7 @@ def ssl_context_of(ssl_options: dict[str, Any]) -> ssl.SSLContext:
 
 
 def connect_device(
-    host: str, use_https: bool, ssl_options: dict[str, Any] | None = None, port: int | None = None
+    host: str, *, use_https: bool, ssl_options: dict[str, Any] | None = None, port: int | None = None
 ) -> "Connection":
     """
     Opens the WebSocket connection to a device, wss://<host>/emweb with the TLS settings of ssl_options or

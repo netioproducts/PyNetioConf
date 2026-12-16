@@ -21,6 +21,7 @@ from .constants import (
     SnmpSecurityLevel,
     TemperatureUnit,
 )
+from .deprecation import positional_deprecated
 
 if TYPE_CHECKING:
     from .netio_device import NETIODevice
@@ -252,7 +253,8 @@ class OutputGroups(_Group):
         """
         self._device.switch_output_group(group_id, state)
 
-    def set_schedule(self, group_id: int, schedule_id: int, enabled: bool | None = None) -> None:
+    @positional_deprecated("enabled", called="outputs.groups.set_schedule")
+    def set_schedule(self, group_id: int, schedule_id: int, *, enabled: bool | None = None) -> None:
         """
         Sets an output group's schedule, which switches the group's outputs while it runs. The outputs' own schedules
         are off while it does, and come back when it stops. Experimental: output groups came with firmware 5.4.0, which
@@ -260,16 +262,17 @@ class OutputGroups(_Group):
 
         Full documentation: `NETIODevice.set_output_group_schedule`.
         """
-        self._device.set_output_group_schedule(group_id, schedule_id, enabled)
+        self._device.set_output_group_schedule(group_id, schedule_id, enabled=enabled)
 
-    def set_schedule_by_name(self, group_id: int, schedule_name: str, enabled: bool | None = None) -> None:
+    @positional_deprecated("enabled", called="outputs.groups.set_schedule_by_name")
+    def set_schedule_by_name(self, group_id: int, schedule_name: str, *, enabled: bool | None = None) -> None:
         """
         Sets an output group's schedule by the schedule's name: outputs.groups.set_schedule() with its id.
         Experimental: output groups came with firmware 5.4.0, which isn't released yet.
 
         Full documentation: `NETIODevice.set_output_group_schedule_by_name`.
         """
-        self._device.set_output_group_schedule_by_name(group_id, schedule_name, enabled)
+        self._device.set_output_group_schedule_by_name(group_id, schedule_name, enabled=enabled)
 
 
 class Cloud(_Group):
@@ -332,8 +335,13 @@ class UrlApi(_Group):
         """
         return self._device.get_urlapi_state()
 
+    @positional_deprecated("write_enable", "write_password", called="protocols.urlapi.set_state")
     def set_state(
-        self, protocol_enabled: bool | None = None, write_enable: bool | None = None, write_password: str | None = None
+        self,
+        protocol_enabled: bool | None = None,
+        *,
+        write_enable: bool | None = None,
+        write_password: str | None = None,
     ) -> None:
         """
         Sets the URL API's settings. None keeps the value the device has on 5.x; firmware 2.x to 4.x needs every
@@ -341,7 +349,7 @@ class UrlApi(_Group):
 
         Full documentation: `NETIODevice.set_urlapi_state`.
         """
-        self._device.set_urlapi_state(protocol_enabled, write_enable, write_password)
+        self._device.set_urlapi_state(protocol_enabled, write_enable=write_enable, write_password=write_password)
 
 
 class Modbus(_Group):
@@ -355,10 +363,12 @@ class Modbus(_Group):
         """
         return self._device.get_modbus_state()
 
+    @positional_deprecated("ip_filter_enabled", "ip_from", "ip_to", called="protocols.modbus.set_state")
     def set_state(
         self,
         protocol_enabled: bool | None = None,
         port: int | None = None,
+        *,
         ip_filter_enabled: bool | None = None,
         ip_from: str | None = None,
         ip_to: str | None = None,
@@ -369,7 +379,9 @@ class Modbus(_Group):
 
         Full documentation: `NETIODevice.set_modbus_state`.
         """
-        self._device.set_modbus_state(protocol_enabled, port, ip_filter_enabled, ip_from, ip_to)
+        self._device.set_modbus_state(
+            protocol_enabled, port, ip_filter_enabled=ip_filter_enabled, ip_from=ip_from, ip_to=ip_to
+        )
 
 
 class Mqtt(_Group):
@@ -429,9 +441,11 @@ class JsonApi(_Group):
         """
         return self._device.get_json_api_state()
 
+    @positional_deprecated("read_enable", "write_enable", "read_auth", "write_auth", called="protocols.json.set_state")
     def set_state(
         self,
         protocol_enabled: bool | None = None,
+        *,
         read_enable: bool | None = None,
         write_enable: bool | None = None,
         read_auth: tuple[str, str] | None = None,
@@ -443,7 +457,13 @@ class JsonApi(_Group):
 
         Full documentation: `NETIODevice.set_json_api_state`.
         """
-        self._device.set_json_api_state(protocol_enabled, read_enable, write_enable, read_auth, write_auth)
+        self._device.set_json_api_state(
+            protocol_enabled,
+            read_enable=read_enable,
+            write_enable=write_enable,
+            read_auth=read_auth,
+            write_auth=write_auth,
+        )
 
     def read(self, json_auth: tuple[str, str]) -> dict[str, Any]:
         """
@@ -465,9 +485,11 @@ class XmlApi(_Group):
         """
         return self._device.get_xml_api_state()
 
+    @positional_deprecated("read_enable", "write_enable", "read_auth", "write_auth", called="protocols.xml.set_state")
     def set_state(
         self,
         protocol_enabled: bool | None = None,
+        *,
         read_enable: bool | None = None,
         write_enable: bool | None = None,
         read_auth: tuple[str, str] | None = None,
@@ -479,7 +501,13 @@ class XmlApi(_Group):
 
         Full documentation: `NETIODevice.set_xml_api_state`.
         """
-        self._device.set_xml_api_state(protocol_enabled, read_enable, write_enable, read_auth, write_auth)
+        self._device.set_xml_api_state(
+            protocol_enabled,
+            read_enable=read_enable,
+            write_enable=write_enable,
+            read_auth=read_auth,
+            write_auth=write_auth,
+        )
 
     def read(self, xml_auth: tuple[str, str]) -> Element:
         """
@@ -585,10 +613,14 @@ class Telnet(_Group):
         """
         return self._device.get_telnet_api_state()
 
+    @positional_deprecated(
+        "read_enabled", "read_auth", "write_enabled", "write_auth", called="protocols.telnet.set_state"
+    )
     def set_state(
         self,
         protocol_enabled: bool | None = None,
         port: int | None = None,
+        *,
         read_enabled: bool | None = None,
         read_auth: tuple[str, str] | None = None,
         write_enabled: bool | None = None,
@@ -600,7 +632,14 @@ class Telnet(_Group):
 
         Full documentation: `NETIODevice.set_telnet_api_state`.
         """
-        self._device.set_telnet_api_state(protocol_enabled, port, read_enabled, read_auth, write_enabled, write_auth)
+        self._device.set_telnet_api_state(
+            protocol_enabled,
+            port,
+            read_enabled=read_enabled,
+            read_auth=read_auth,
+            write_enabled=write_enabled,
+            write_auth=write_auth,
+        )
 
 
 class Outputs(_Group):
@@ -703,13 +742,14 @@ class Outputs(_Group):
         """
         self._device.rename_output(output_id, output_name)
 
-    def set_schedule(self, output_id: int, schedule_id: int, enabled: bool | None = None) -> None:
+    @positional_deprecated("enabled", called="outputs.set_schedule")
+    def set_schedule(self, output_id: int, schedule_id: int, *, enabled: bool | None = None) -> None:
         """
         Sets the schedule an output follows, by the schedule's id, and whether it follows it.
 
         Full documentation: `NETIODevice.set_output_schedule`.
         """
-        self._device.set_output_schedule(output_id, schedule_id, enabled)
+        self._device.set_output_schedule(output_id, schedule_id, enabled=enabled)
 
     def get_schedule(self, output_id: int) -> dict[str, Any]:
         """
@@ -735,13 +775,14 @@ class Outputs(_Group):
         """
         self._device.set_output_schedule_state(output_id, schedule_enabled)
 
-    def set_schedule_by_name(self, output_id: int, schedule_name: str, enabled: bool | None = None) -> None:
+    @positional_deprecated("enabled", called="outputs.set_schedule_by_name")
+    def set_schedule_by_name(self, output_id: int, schedule_name: str, *, enabled: bool | None = None) -> None:
         """
         Sets the schedule an output follows, by the schedule's name, and whether it follows it.
 
         Full documentation: `NETIODevice.set_output_schedule_by_name`.
         """
-        self._device.set_output_schedule_by_name(output_id, schedule_name, enabled)
+        self._device.set_output_schedule_by_name(output_id, schedule_name, enabled=enabled)
 
     def get_data(self, output_id: int) -> dict[str, Any]:
         """
@@ -880,7 +921,8 @@ class Nbus(_Group):
         """
         return self._device.get_nbus_settings()
 
-    def set_settings(self, enabled: bool | None = None, role: NbusRole | None = None) -> None:
+    @positional_deprecated("enabled", "role", called="nbus.set_settings")
+    def set_settings(self, *, enabled: bool | None = None, role: NbusRole | None = None) -> None:
         """
         Enables or disables NBUS and sets the device's role on the line. None keeps the value the device has. Making
         a master an enabled slave drops its clients with their outputs and inputs. Experimental: NBUS came with
@@ -888,7 +930,7 @@ class Nbus(_Group):
 
         Full documentation: `NETIODevice.set_nbus_settings`.
         """
-        self._device.set_nbus_settings(enabled, role)
+        self._device.set_nbus_settings(enabled=enabled, role=role)
 
     def discover(self, timeout: float = NBUS_DISCOVER_TIMEOUT) -> list[dict[str, Any]]:
         """
@@ -994,23 +1036,25 @@ class Rules(_Group):
         """
         return self._device.get_rule_by_name(rule_name)
 
-    def create(self, enable: bool, name: str, config: dict[str, Any]) -> None:
+    @positional_deprecated("enable", flag_first=True, called="rules.create")
+    def create(self, name: str, config: dict[str, Any], *, enable: bool) -> None:
         """
         Creates a rule. Returns once the device lists it, at least BLOCK_CREATE_SETTLE (1) second after the device's
         answer.
 
         Full documentation: `NETIODevice.create_rule`.
         """
-        self._device.create_rule(enable, name, config)
+        self._device.create_rule(name, config, enable=enable)
 
-    def set(self, name: str, enabled: bool | None = None, config: dict[str, Any] | None = None) -> None:
+    @positional_deprecated("enabled", "config", called="rules.set")
+    def set(self, name: str, *, enabled: bool | None = None, config: dict[str, Any] | None = None) -> None:
         """
         Changes an existing rule: enables or disables it, or replaces its configuration. None keeps the value the
         device has. A rule can't be renamed.
 
         Full documentation: `NETIODevice.set_rule`.
         """
-        self._device.set_rule(name, enabled, config)
+        self._device.set_rule(name, enabled=enabled, config=config)
 
     def delete(self, name: str) -> None:
         """
@@ -1057,23 +1101,25 @@ class Watchdogs(_Group):
         """
         return self._device.get_watchdog_by_name(watchdog_name)
 
-    def create(self, enable: bool, name: str, config: dict[str, Any]) -> None:
+    @positional_deprecated("enable", flag_first=True, called="watchdogs.create")
+    def create(self, name: str, config: dict[str, Any], *, enable: bool) -> None:
         """
         Creates a watchdog. Returns once the device lists it, at least BLOCK_CREATE_SETTLE (1) second after the
         device's answer.
 
         Full documentation: `NETIODevice.create_watchdog`.
         """
-        self._device.create_watchdog(enable, name, config)
+        self._device.create_watchdog(name, config, enable=enable)
 
-    def set(self, name: str, enabled: bool | None = None, config: dict[str, Any] | None = None) -> None:
+    @positional_deprecated("enabled", "config", called="watchdogs.set")
+    def set(self, name: str, *, enabled: bool | None = None, config: dict[str, Any] | None = None) -> None:
         """
         Changes an existing watchdog: enables or disables it, or replaces its configuration. None keeps the value the
         device has. A watchdog can't be renamed.
 
         Full documentation: `NETIODevice.set_watchdog`.
         """
-        self._device.set_watchdog(name, enabled, config)
+        self._device.set_watchdog(name, enabled=enabled, config=config)
 
     def delete(self, name: str) -> None:
         """
@@ -1120,16 +1166,18 @@ class Pabs(_Group):
         """
         return self._device.get_pab_by_name(pab_name)
 
-    def create(self, enable: bool, name: str, config: dict[str, Any]) -> None:
+    @positional_deprecated("enable", flag_first=True, called="pabs.create")
+    def create(self, name: str, config: dict[str, Any], *, enable: bool) -> None:
         """
         Creates a PAB. Returns once the device lists it, at least BLOCK_CREATE_SETTLE (1) second after the device's
         answer.
 
         Full documentation: `NETIODevice.create_pab`.
         """
-        self._device.create_pab(enable, name, config)
+        self._device.create_pab(name, config, enable=enable)
 
-    def set(self, name: str, enabled: bool | None = None, config: dict[str, Any] | None = None) -> None:
+    @positional_deprecated("enabled", "config", called="pabs.set")
+    def set(self, name: str, *, enabled: bool | None = None, config: dict[str, Any] | None = None) -> None:
         """
         Changes an existing PAB: enables or disables it, or replaces its configuration. None keeps the value the
         device has. A PAB can't be renamed, and the firmware up to 5.4.0 doesn't handle a change of its "source": delete
@@ -1137,7 +1185,7 @@ class Pabs(_Group):
 
         Full documentation: `NETIODevice.set_pab`.
         """
-        self._device.set_pab(name, enabled, config)
+        self._device.set_pab(name, enabled=enabled, config=config)
 
     def delete(self, pab_name: str) -> None:
         """
@@ -1391,8 +1439,12 @@ class Network(_Group):
         """
         return self._device.get_server_settings()
 
+    @positional_deprecated(
+        "http_enable", "http_port", "https_enable", "https_port", called="network.set_server_settings"
+    )
     def set_server_settings(
         self,
+        *,
         http_enable: bool | None = None,
         http_port: int | None = None,
         https_enable: bool | None = None,
@@ -1404,7 +1456,9 @@ class Network(_Group):
 
         Full documentation: `NETIODevice.set_server_settings`.
         """
-        self._device.set_server_settings(http_enable, http_port, https_enable, https_port)
+        self._device.set_server_settings(
+            http_enable=http_enable, http_port=http_port, https_enable=https_enable, https_port=https_port
+        )
 
     def upload_https_private_key(self, keyfile: str) -> None:
         """
@@ -1481,10 +1535,19 @@ class System(_Group):
         """
         return self._device.get_system_settings()
 
+    @positional_deprecated(
+        "periodic_restart",
+        "restart_period",
+        "syslog_enable",
+        "syslog_server",
+        "syslog_port",
+        called="system.set_settings",
+    )
     def set_settings(
         self,
         device_name: str | None = None,
         port: int | None = None,
+        *,
         periodic_restart: bool | None = None,
         restart_period: int | None = None,
         syslog_enable: bool | None = None,
@@ -1497,7 +1560,13 @@ class System(_Group):
         Full documentation: `NETIODevice.set_system_settings`.
         """
         self._device.set_system_settings(
-            device_name, port, periodic_restart, restart_period, syslog_enable, syslog_server, syslog_port
+            device_name,
+            port,
+            periodic_restart=periodic_restart,
+            restart_period=restart_period,
+            syslog_enable=syslog_enable,
+            syslog_server=syslog_server,
+            syslog_port=syslog_port,
         )
 
     def rename(self, device_name: str) -> None:
@@ -1524,8 +1593,10 @@ class System(_Group):
         """
         return self._device.get_system_datetime()
 
+    @positional_deprecated("ntp_enabled", "ntp_server", "timezone", "time", called="system.set_datetime")
     def set_datetime(
         self,
+        *,
         ntp_enabled: bool | None = None,
         ntp_server: str | None = None,
         timezone: str | None = None,
@@ -1538,16 +1609,17 @@ class System(_Group):
 
         Full documentation: `NETIODevice.set_system_datetime`.
         """
-        self._device.set_system_datetime(ntp_enabled, ntp_server, timezone, time)
+        self._device.set_system_datetime(ntp_enabled=ntp_enabled, ntp_server=ntp_server, timezone=timezone, time=time)
 
-    def set_periodic_restart(self, enable: bool | None = None, restart_period: int | None = None) -> None:
+    @positional_deprecated("enable", "restart_period", called="system.set_periodic_restart")
+    def set_periodic_restart(self, *, enable: bool | None = None, restart_period: int | None = None) -> None:
         """
         Turns the periodic restart on or off and sets its period: system.set_settings() with these two. None keeps
         the value the device has.
 
         Full documentation: `NETIODevice.set_periodic_restart`.
         """
-        self._device.set_periodic_restart(enable, restart_period)
+        self._device.set_periodic_restart(enable=enable, restart_period=restart_period)
 
     def locate(self) -> None:
         """
@@ -1657,14 +1729,15 @@ class Firmware(_Group):
         """
         return self._device.is_update_available()
 
-    def update_online(self, include_low_level_system: bool = False, version: str | None = None) -> "NETIODevice":
+    @positional_deprecated("include_low_level_system", "version", called="firmware.update_online")
+    def update_online(self, *, include_low_level_system: bool = False, version: str | None = None) -> "NETIODevice":
         """
         Updates the device to firmware the NETIO update server offers, like "Update device firmware" in the web
         interface, and waits until the device runs it. Returns the new device object, to use in place of this one.
 
         Full documentation: `NETIODevice.update_firmware_online`.
         """
-        return self._device.update_firmware_online(include_low_level_system, version)
+        return self._device.update_firmware_online(include_low_level_system=include_low_level_system, version=version)
 
     def update_online_incl_low_level(self, version: str | None = None) -> "NETIODevice":
         """

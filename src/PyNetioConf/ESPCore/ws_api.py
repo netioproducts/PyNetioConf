@@ -250,6 +250,7 @@ def send_request(
     ws_type: str,
     ws_topic: str | None = None,
     ws_data: dict[str, Any] | None = None,
+    *,
     resend: bool = True,
 ) -> dict[str, Any]:
     """
@@ -301,6 +302,7 @@ def _raw_request(
     ws_type: str,
     ws_topic: str | None = None,
     ws_data: dict[str, Any] | None = None,
+    *,
     resend: bool = True,
 ) -> dict[str, Any]:
     """
@@ -506,7 +508,7 @@ def _reconnect(device: NETIODevice, deadline: float, last_attempt: float | None)
             logger.debug(f"Reconnecting to {device.host} failed, retrying.")
 
 
-def close_connection(ws: Connection | None, graceful: bool = True) -> None:
+def close_connection(ws: Connection | None, *, graceful: bool = True) -> None:
     """
     Closes a WebSocket connection to a device. The device keeps a session for every open connection and has room for
     only a few, so a connection that isn't needed any more has to be closed, not left to the garbage collector.
@@ -613,7 +615,7 @@ def _upload_file(device: NETIODevice, file: BufferedIOBase, upload_id: str, last
                     upload_id,
                     chunk.index,
                     chunks_total,
-                    last,
+                    complete=last,
                 )
             except _NO_REPLY as e:
                 if isinstance(e, WebSocketTimeoutError) and not restarts:
@@ -641,6 +643,7 @@ def chunk_file_upload(
     upload_id: str,
     chunk_index: int = 0,
     chunk_total: int = 1,
+    *,
     complete: bool = True,
 ) -> dict[str, Any]:
     """

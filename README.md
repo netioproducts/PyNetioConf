@@ -106,7 +106,7 @@ it from the `PyNetioConf` folder: `uv run examples/update_firmware.py`, or with 
 
 ## Connection options
 
-`manager.init_device(host, username, password, keep_alive=True, use_https=False, *, port=None, **ssl_options)`
+`manager.init_device(host, username, password, *, keep_alive=True, use_https=False, port=None, **ssl_options)`
 
 - `host`: the device's IP address or host name alone, without a scheme, a path or a port.
 - `port`: the port of the device's web server, when it isn't 80 (HTTP) or 443 (HTTPS).

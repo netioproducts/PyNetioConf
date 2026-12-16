@@ -36,6 +36,7 @@ from ..constants import (
     SnmpSecurityLevel,
     TemperatureUnit,
 )
+from ..deprecation import positional_deprecated
 from ..exceptions import (
     CommunicationError,
     ElementNotFound,
@@ -62,6 +63,7 @@ class ESPDevice(NETIODevice):
         password: str,
         sn_number: str,
         hostname: str,
+        *,
         keep_alive: bool,
         netio_manager: NetioManager | None,
         use_https: bool = False,
@@ -73,9 +75,9 @@ class ESPDevice(NETIODevice):
             password,
             sn_number,
             hostname,
-            keep_alive,
-            netio_manager,
-            use_https,
+            keep_alive=keep_alive,
+            netio_manager=netio_manager,
+            use_https=use_https,
             port=port,
         )
         self.logger = logging.getLogger(__name__)
@@ -91,7 +93,8 @@ class ESPDevice(NETIODevice):
 
     # region Session
 
-    def login(self, username: str, password: str, logout: bool = False) -> str:
+    @positional_deprecated("logout")
+    def login(self, username: str, password: str, *, logout: bool = False) -> str:
         if logout:
             self.logger.debug("Logging out of the current session.")
             self.logout()
@@ -234,7 +237,8 @@ class ESPDevice(NETIODevice):
     def set_output_power_up_interval(self, output_id: int, power_up_interval: int) -> None:
         raise NotImplementedError("set_output_power_up_interval is not implemented for legacy ESP devices")
 
-    def set_output_schedule(self, output_id: int, schedule_id: int, enabled: bool | None = None) -> None:
+    @positional_deprecated("enabled")
+    def set_output_schedule(self, output_id: int, schedule_id: int, *, enabled: bool | None = None) -> None:
         if enabled is None:
             enabled = True
         if "can_control_outputs" not in self.user_permissions:
@@ -263,11 +267,12 @@ class ESPDevice(NETIODevice):
             f"device {self.host}."
         )
         current_output_schedule = self.get_output_schedule_id(output_id)
-        self.set_output_schedule(current_output_schedule, current_output_schedule, schedule_enabled)
+        self.set_output_schedule(current_output_schedule, current_output_schedule, enabled=schedule_enabled)
 
-    def set_output_schedule_by_name(self, output_id: int, schedule_name: str, enabled: bool | None = None) -> None:
+    @positional_deprecated("enabled")
+    def set_output_schedule_by_name(self, output_id: int, schedule_name: str, *, enabled: bool | None = None) -> None:
         schedule_id = self.get_schedule_id(schedule_name)
-        self.set_output_schedule(output_id, schedule_id, enabled)
+        self.set_output_schedule(output_id, schedule_id, enabled=enabled)
 
     # endregion
 
@@ -461,10 +466,12 @@ class ESPDevice(NETIODevice):
             "reset_global_consumption_counter is only available for devices 5.x.x and up, please update your device."
         )
 
+    @positional_deprecated("periodic_restart", "restart_period", "syslog_enable", "syslog_server", "syslog_port")
     def set_system_settings(
         self,
         device_name: str | None = None,
         port: int | None = None,
+        *,
         periodic_restart: bool | None = None,
         restart_period: int | None = None,
         syslog_enable: bool | None = None,
@@ -511,7 +518,8 @@ class ESPDevice(NETIODevice):
         self.logger.debug(f"Renaming device to {device_name} on url {self.host}")
         esp_api.send_request(self, "setSystemConfig", request_data)
 
-    def set_periodic_restart(self, enable: bool | None = None, restart_period: int | None = None) -> None:
+    @positional_deprecated("enable", "restart_period")
+    def set_periodic_restart(self, *, enable: bool | None = None, restart_period: int | None = None) -> None:
         self.set_system_settings(periodic_restart=enable, restart_period=restart_period)
 
     def locate(self) -> None:
@@ -652,9 +660,11 @@ class ESPDevice(NETIODevice):
             "get_urlapi_state is only available for devices 5.x.x and up, please update your device."
         )
 
+    @positional_deprecated("write_enable", "write_password")
     def set_urlapi_state(
         self,
         protocol_enabled: bool | None = None,
+        *,
         write_enable: bool | None = None,
         write_password: str | None = None,
     ) -> None:
@@ -683,10 +693,12 @@ class ESPDevice(NETIODevice):
         self.logger.debug(f"Received Modbus M2M state: {response.json()['data']} from device {self.host}")
         return response.json()["data"]
 
+    @positional_deprecated("ip_filter_enabled", "ip_from", "ip_to")
     def set_modbus_state(
         self,
         protocol_enabled: bool | None = None,
         port: int | None = None,
+        *,
         ip_filter_enabled: bool | None = None,
         ip_from: str | None = None,
         ip_to: str | None = None,
@@ -724,9 +736,11 @@ class ESPDevice(NETIODevice):
         self.logger.debug(f"Received JSON API state: {response.json()['data']} from device {self.host}")
         return response.json()["data"]
 
+    @positional_deprecated("read_enable", "write_enable", "read_auth", "write_auth")
     def set_json_api_state(
         self,
         protocol_enabled: bool | None = None,
+        *,
         read_enable: bool | None = None,
         write_enable: bool | None = None,
         read_auth: tuple[str, str] | None = None,
@@ -798,10 +812,12 @@ class ESPDevice(NETIODevice):
         self.logger.debug(f"Received telnet API state: {response.json()['data']} from device {self.host}")
         return response.json()["data"]
 
+    @positional_deprecated("read_enabled", "read_auth", "write_enabled", "write_auth")
     def set_telnet_api_state(
         self,
         protocol_enabled: bool | None = None,
         port: int | None = None,
+        *,
         read_enabled: bool | None = None,
         read_auth: tuple[str, str] | None = None,
         write_enabled: bool | None = None,
@@ -999,9 +1015,11 @@ class ESPDevice(NETIODevice):
             "get_xml_api_state is only available for devices 5.x.x and up, please update your device."
         )
 
+    @positional_deprecated("read_enable", "write_enable", "read_auth", "write_auth")
     def set_xml_api_state(
         self,
         protocol_enabled: bool | None = None,
+        *,
         read_enable: bool | None = None,
         write_enable: bool | None = None,
         read_auth: tuple[str, str] | None = None,
@@ -1095,10 +1113,12 @@ class ESPDevice(NETIODevice):
         self.logger.info(f"Unable to find rule {rule_name} on device {self.host}")
         raise ElementNotFound
 
-    def create_rule(self, enable: bool, name: str, config: dict[str, Any]) -> None:
+    @positional_deprecated("enable", flag_first=True)
+    def create_rule(self, name: str, config: dict[str, Any], *, enable: bool) -> None:
         raise NotImplementedError("create_rule is only available for devices 5.x.x and up, please update your device.")
 
-    def set_rule(self, name: str, enabled: bool | None = None, config: dict[str, Any] | None = None) -> None:
+    @positional_deprecated("enabled", "config")
+    def set_rule(self, name: str, *, enabled: bool | None = None, config: dict[str, Any] | None = None) -> None:
         raise NotImplementedError("set_rule is only available for devices 5.x.x and up, please update your device.")
 
     def delete_rule_by_name(self, name: str) -> None:
@@ -1209,12 +1229,14 @@ class ESPDevice(NETIODevice):
         self.logger.debug(f"Clearing system log from device {self.host}")
         _ = esp_api.send_request(self, action, {})
 
-    def create_watchdog(self, enable: bool, name: str, config: dict[str, Any]) -> None:
+    @positional_deprecated("enable", flag_first=True)
+    def create_watchdog(self, name: str, config: dict[str, Any], *, enable: bool) -> None:
         raise NotImplementedError(
             "create_watchdog is only available for devices 5.x.x and up, please update your device."
         )
 
-    def set_watchdog(self, name: str, enabled: bool | None = None, config: dict[str, Any] | None = None) -> None:
+    @positional_deprecated("enabled", "config")
+    def set_watchdog(self, name: str, *, enabled: bool | None = None, config: dict[str, Any] | None = None) -> None:
         raise NotImplementedError("set_watchdog is only available for devices 5.x.x and up, please update your device.")
 
     def delete_watchdog_by_name(self, name: str) -> None:
@@ -1255,10 +1277,12 @@ class ESPDevice(NETIODevice):
                 return pab
         raise ElementNotFound
 
-    def create_pab(self, enable: bool, name: str, config: dict[str, Any]) -> None:
+    @positional_deprecated("enable", flag_first=True)
+    def create_pab(self, name: str, config: dict[str, Any], *, enable: bool) -> None:
         raise NotImplementedError("create_pab is only available for devices 5.x.x and up, please update your device.")
 
-    def set_pab(self, name: str, enabled: bool | None = None, config: dict[str, Any] | None = None) -> None:
+    @positional_deprecated("enabled", "config")
+    def set_pab(self, name: str, *, enabled: bool | None = None, config: dict[str, Any] | None = None) -> None:
         raise NotImplementedError("set_pab is only available for devices 5.x.x and up, please update your device.")
 
     def delete_pab_by_name(self, pab_name: str) -> None:
@@ -1356,8 +1380,10 @@ class ESPDevice(NETIODevice):
         )
 
     @override
+    @positional_deprecated("ntp_enabled", "ntp_server", "timezone", "time")
     def set_system_datetime(
         self,
+        *,
         ntp_enabled: bool | None = None,
         ntp_server: str | None = None,
         timezone: str | None = None,
@@ -1415,8 +1441,10 @@ class ESPDevice(NETIODevice):
         )
 
     @override
+    @positional_deprecated("http_enable", "http_port", "https_enable", "https_port")
     def set_server_settings(
         self,
+        *,
         http_enable: bool | None = None,
         http_port: int | None = None,
         https_enable: bool | None = None,
@@ -1470,11 +1498,15 @@ class ESPDevice(NETIODevice):
         raise FeatureNotSupported("Output groups are only supported on firmware 5.4.0 and newer.")
 
     @override
-    def set_output_group_schedule(self, group_id: int, schedule_id: int, enabled: bool | None = None) -> None:
+    @positional_deprecated("enabled")
+    def set_output_group_schedule(self, group_id: int, schedule_id: int, *, enabled: bool | None = None) -> None:
         raise FeatureNotSupported("Output groups are only supported on firmware 5.4.0 and newer.")
 
     @override
-    def set_output_group_schedule_by_name(self, group_id: int, schedule_name: str, enabled: bool | None = None) -> None:
+    @positional_deprecated("enabled")
+    def set_output_group_schedule_by_name(
+        self, group_id: int, schedule_name: str, *, enabled: bool | None = None
+    ) -> None:
         raise FeatureNotSupported("Output groups are only supported on firmware 5.4.0 and newer.")
 
     @override
@@ -1487,7 +1519,8 @@ class ESPDevice(NETIODevice):
         raise FeatureNotSupported("NBUS is only supported on firmware 5.4.0 and newer.")
 
     @override
-    def set_nbus_settings(self, enabled: bool | None = None, role: NbusRole | None = None) -> None:
+    @positional_deprecated("enabled", "role")
+    def set_nbus_settings(self, *, enabled: bool | None = None, role: NbusRole | None = None) -> None:
         raise FeatureNotSupported("NBUS is only supported on firmware 5.4.0 and newer.")
 
     @override
@@ -1531,7 +1564,10 @@ class ESPDevice(NETIODevice):
         )
 
     @override
-    def update_firmware_online(self, include_low_level_system: bool = False, version: str | None = None) -> NETIODevice:
+    @positional_deprecated("include_low_level_system", "version")
+    def update_firmware_online(
+        self, *, include_low_level_system: bool = False, version: str | None = None
+    ) -> NETIODevice:
         raise FeatureNotSupported(
             "The online firmware update is only supported on firmware 5.1.0 and newer, please update your device."
         )

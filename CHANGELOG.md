@@ -174,6 +174,27 @@ Changes up to 0.2.0 are in [CHANGELOG.txt](CHANGELOG.txt), in an older format.
   and of `get_firmware_updates_list()` and a refused login ("Cannot log in to the device") on firmware 2.x to 4.x and
   the 5.0.x beta are reworded. A failed read of the JSON or XML API there is logged as an error instead of a critical
   "Unable to reach host", and on firmware 5.1.x `ping()` logs at debug level instead of a warning at every call.
+- The device classes' constructors take `keep_alive`, `netio_manager`, `use_https` and `port` by keyword only, which
+  breaks code that built a device object itself and not through `init_device()`.
+
+### Deprecated
+
+- Passing a flag by position is deprecated and stops working in PyNetioConf 1.0. Such a call still works and raises a
+  `DeprecationWarning`; pass the arguments by keyword. It applies to `keep_alive` and `use_https` of `init_device()`,
+  `logout` of `login()`, and everything after the leading arguments of:
+  - `rules.set()`, `pabs.set()` and `watchdogs.set()`, after `name`;
+  - `outputs.set_schedule()`, `outputs.set_schedule_by_name()` and the same two of `outputs.groups`, after the
+    schedule;
+  - `protocols.json.set_state()`, `protocols.xml.set_state()` and `protocols.urlapi.set_state()`, after
+    `protocol_enabled`;
+  - `protocols.telnet.set_state()` and `protocols.modbus.set_state()`, after `port`;
+  - `system.set_settings()`, after `port`;
+  - every argument of `nbus.set_settings()`, `system.set_periodic_restart()`, `system.set_datetime()`,
+    `network.set_server_settings()` and `firmware.update_online()`.
+
+  The flat methods of the same names follow.
+- `rules.create()`, `pabs.create()` and `watchdogs.create()` take `(name, config, *, enable)`. The old order
+  `(enable, name, config)` still works with the same warning until 1.0.
 
 ### Fixed
 

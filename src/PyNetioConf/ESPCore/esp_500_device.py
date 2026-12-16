@@ -116,6 +116,7 @@ from ..constants import (
     SnmpSecurityLevel,
     TemperatureUnit,
 )
+from ..deprecation import positional_deprecated
 from ..exceptions import (
     AuthError,
     CommunicationError,
@@ -168,7 +169,7 @@ def _load_config_file(file: Any) -> dict[str, Any]:
 _PEM_BLOCK = re.compile(r"-----BEGIN ([A-Z0-9 ]+)-----(.*?)-----END \1-----", re.DOTALL)
 
 
-def _check_pem(content: Any, private_key: bool, name: str) -> bytes:
+def _check_pem(content: Any, name: str, *, private_key: bool) -> bytes:
     """
     The content of a certificate file, or with private_key of a key file, as bytes. Raises
     InvalidParameterValueError unless it is PEM text of that kind and at most PEM_FILE_MAX bytes: the device stores
@@ -222,7 +223,7 @@ def _check_port(value: Any, name: str) -> None:
         raise InvalidParameterValueError(f"{name} has to be a whole number from 1 to {PORT_MAX}, not {value!r}")
 
 
-def _own_port(use_https: bool, port: int) -> int | None:
+def _own_port(port: int, *, use_https: bool) -> int | None:
     """The port as a device object keeps it: None when it is the scheme's own one, 443 or 80."""
     return None if port == (443 if use_https else 80) else port
 
@@ -563,6 +564,7 @@ class ESP500Device(NETIODevice):
         password: str,
         sn_number: str,
         hostname: str,
+        *,
         keep_alive: bool = True,
         netio_manager: NetioManager | None = None,
         use_https: bool = False,
@@ -716,12 +718,13 @@ class ESP500Device(NETIODevice):
         )
 
     @override
-    def login(self, username: str, password: str, logout: bool = False) -> str:
+    @positional_deprecated("logout")
+    def login(self, username: str, password: str, *, logout: bool = False) -> str:
         # The connection is replaced here: no other thread's request may be on it meanwhile
         with self._ws_lock:
-            return self._login(username, password, logout)
+            return self._login(username, password, logout=logout)
 
-    def _login(self, username: str, password: str, logout: bool) -> str:
+    def _login(self, username: str, password: str, *, logout: bool) -> str:
         """login() once the device's connection is this thread's."""
         if logout:
             # Drops the current connection, which usually ended with a device restart, and logs in on a new one
@@ -743,7 +746,9 @@ class ESP500Device(NETIODevice):
 
                 self.logger.debug(f"{self.host} WebSocket connection attempt {attempt + 1}/{try_count}")
                 try:
-                    self.ws = connect_device(self.host, self.use_https, self.ssl_options, self.port)
+                    self.ws = connect_device(
+                        self.host, use_https=self.use_https, ssl_options=self.ssl_options, port=self.port
+                    )
                     ws_api.connection_opened(self)
                 except Exception:
                     self.logger.debug(f"Connection to {self.host} failed on {attempt + 1}/{try_count}")
@@ -950,6 +955,7 @@ class ESP500Device(NETIODevice):
         self,
         output_id: int,
         default_state: str | None = None,
+        *,
         is_schedule_active: bool | None = None,
         output_name: str | None = None,
         power_up_interval: int | None = None,
@@ -980,7 +986,7 @@ class ESP500Device(NETIODevice):
         if username != self.username and username not in self.get_users():
             raise ElementNotFound(f"User {username} not found on device {self.host}")
 
-    def _wait_for_user_list(self, username: str, listed: bool) -> None:
+    def _wait_for_user_list(self, username: str, *, listed: bool) -> None:
         """
         Waits until users/list shows the user as listed or not listed. The device confirms users/create and
         users/delete before users/list shows the change, so checks right after them would see the old state.
@@ -1153,7 +1159,8 @@ class ESP500Device(NETIODevice):
         return int(self.get_output_schedule(output_id)["id"])
 
     @override
-    def set_output_schedule(self, output_id: int, schedule_id: int, enabled: bool | None = None) -> None:
+    @positional_deprecated("enabled")
+    def set_output_schedule(self, output_id: int, schedule_id: int, *, enabled: bool | None = None) -> None:
         self.logger.debug(
             f"Setting output {output_id} schedule to schedule ID {schedule_id} (active={enabled}) on {self.host}"
         )
@@ -1166,10 +1173,11 @@ class ESP500Device(NETIODevice):
         self._set_output_config(output_id, is_schedule_active=schedule_enabled)
 
     @override
-    def set_output_schedule_by_name(self, output_id: int, schedule_name: str, enabled: bool | None = None) -> None:
+    @positional_deprecated("enabled")
+    def set_output_schedule_by_name(self, output_id: int, schedule_name: str, *, enabled: bool | None = None) -> None:
         self.logger.debug(f"Setting output {output_id} schedule to '{schedule_name}' on {self.host}")
         schedule_id = self.get_schedule_id(schedule_name)
-        self.set_output_schedule(output_id, schedule_id, enabled)
+        self.set_output_schedule(output_id, schedule_id, enabled=enabled)
 
     def _create_block(
         self,
@@ -1212,6 +1220,7 @@ class ESP500Device(NETIODevice):
         self,
         kind: str,
         topic: str,
+        *,
         enable: bool,
         name: str,
         config: dict[str, Any],
@@ -1235,7 +1244,7 @@ class ESP500Device(NETIODevice):
         return data
 
     def _set_configurable_block(
-        self, ws_topic: str, kind: str, name: str, enabled: bool | None, config: dict[str, Any] | None
+        self, ws_topic: str, kind: str, name: str, *, enabled: bool | None, config: dict[str, Any] | None
     ) -> None:
         """Changes an existing rule, PAB or watchdog through its config topic. The device refuses another name."""
         if enabled is not None:
@@ -1252,9 +1261,16 @@ class ESP500Device(NETIODevice):
         _ = ws_api.send_request(self, ws_type, ws_topic, ws_data)
 
     @override
-    def create_rule(self, enable: bool, name: str, config: dict[str, Any]) -> None:
+    @positional_deprecated("enable", flag_first=True)
+    def create_rule(self, name: str, config: dict[str, Any], *, enable: bool) -> None:
         self._create_configurable_block(
-            "rule", "/rules/create", enable, name, config, self.get_rule_by_name, self.get_rules
+            "rule",
+            "/rules/create",
+            enable=enable,
+            name=name,
+            config=config,
+            get=self.get_rule_by_name,
+            listed=self.get_rules,
         )
 
     @override
@@ -1272,9 +1288,10 @@ class ESP500Device(NETIODevice):
         return self._get_configurable_block(ws_topic, "Rule", rule_name)
 
     @override
-    def set_rule(self, name: str, enabled: bool | None = None, config: dict[str, Any] | None = None) -> None:
+    @positional_deprecated("enabled", "config")
+    def set_rule(self, name: str, *, enabled: bool | None = None, config: dict[str, Any] | None = None) -> None:
         ws_topic = f"rules/name/{name}/config"
-        self._set_configurable_block(ws_topic, "rule", name, enabled, config)
+        self._set_configurable_block(ws_topic, "rule", name, enabled=enabled, config=config)
 
     @override
     def get_enabled_rules(self) -> list[dict[str, Any]]:
@@ -1289,8 +1306,17 @@ class ESP500Device(NETIODevice):
         return [rule for rule in rules if rule["enabled"] is False]
 
     @override
-    def create_pab(self, enable: bool, name: str, config: dict[str, Any]) -> None:
-        self._create_configurable_block("PAB", "/pab/create", enable, name, config, self.get_pab_by_name, self.get_pabs)
+    @positional_deprecated("enable", flag_first=True)
+    def create_pab(self, name: str, config: dict[str, Any], *, enable: bool) -> None:
+        self._create_configurable_block(
+            "PAB",
+            "/pab/create",
+            enable=enable,
+            name=name,
+            config=config,
+            get=self.get_pab_by_name,
+            listed=self.get_pabs,
+        )
 
     @override
     def get_pabs(self) -> list[dict[str, Any]]:
@@ -1307,9 +1333,10 @@ class ESP500Device(NETIODevice):
         return self._get_configurable_block(ws_topic, "PAB", pab_name)
 
     @override
-    def set_pab(self, name: str, enabled: bool | None = None, config: dict[str, Any] | None = None) -> None:
+    @positional_deprecated("enabled", "config")
+    def set_pab(self, name: str, *, enabled: bool | None = None, config: dict[str, Any] | None = None) -> None:
         ws_topic = f"pab/name/{name}/config"
-        self._set_configurable_block(ws_topic, "PAB", name, enabled, config)
+        self._set_configurable_block(ws_topic, "PAB", name, enabled=enabled, config=config)
 
     @override
     def get_enabled_pabs(self) -> list[dict[str, Any]]:
@@ -1324,9 +1351,16 @@ class ESP500Device(NETIODevice):
         return [pab for pab in pabs if pab["enabled"] is False]
 
     @override
-    def create_watchdog(self, enable: bool, name: str, config: dict[str, Any]) -> None:
+    @positional_deprecated("enable", flag_first=True)
+    def create_watchdog(self, name: str, config: dict[str, Any], *, enable: bool) -> None:
         self._create_configurable_block(
-            "watchdog", "/wdtpingers/create", enable, name, config, self.get_watchdog_by_name, self.get_watchdogs
+            "watchdog",
+            "/wdtpingers/create",
+            enable=enable,
+            name=name,
+            config=config,
+            get=self.get_watchdog_by_name,
+            listed=self.get_watchdogs,
         )
 
     @override
@@ -1344,9 +1378,10 @@ class ESP500Device(NETIODevice):
         return self._get_configurable_block(ws_topic, "Watchdog", watchdog_name)
 
     @override
-    def set_watchdog(self, name: str, enabled: bool | None = None, config: dict[str, Any] | None = None) -> None:
+    @positional_deprecated("enabled", "config")
+    def set_watchdog(self, name: str, *, enabled: bool | None = None, config: dict[str, Any] | None = None) -> None:
         ws_topic = f"wdtpingers/name/{name}/config"
-        self._set_configurable_block(ws_topic, "watchdog", name, enabled, config)
+        self._set_configurable_block(ws_topic, "watchdog", name, enabled=enabled, config=config)
 
     @override
     def delete_watchdog_by_name(self, name: str) -> None:
@@ -1552,9 +1587,11 @@ class ESP500Device(NETIODevice):
         return response["data"]
 
     @override
+    @positional_deprecated("read_enable", "write_enable", "read_auth", "write_auth")
     def set_xml_api_state(
         self,
         protocol_enabled: bool | None = None,
+        *,
         read_enable: bool | None = None,
         write_enable: bool | None = None,
         read_auth: tuple[str, str] | None = None,
@@ -1604,10 +1641,12 @@ class ESP500Device(NETIODevice):
         return response["data"]
 
     @override
+    @positional_deprecated("read_enabled", "read_auth", "write_enabled", "write_auth")
     def set_telnet_api_state(
         self,
         protocol_enabled: bool | None = None,
         port: int | None = None,
+        *,
         read_enabled: bool | None = None,
         read_auth: tuple[str, str] | None = None,
         write_enabled: bool | None = None,
@@ -1641,10 +1680,12 @@ class ESP500Device(NETIODevice):
         return response["data"]
 
     @override
+    @positional_deprecated("ip_filter_enabled", "ip_from", "ip_to")
     def set_modbus_state(
         self,
         protocol_enabled: bool | None = None,
         port: int | None = None,
+        *,
         ip_filter_enabled: bool | None = None,
         ip_from: str | None = None,
         ip_to: str | None = None,
@@ -1793,9 +1834,11 @@ class ESP500Device(NETIODevice):
             priv_key=priv_key,
         )
 
+    @positional_deprecated("read_enable", "write_enable", "read_auth", "write_auth")
     def set_json_api_state(
         self,
         protocol_enabled: bool | None = None,
+        *,
         read_enable: bool | None = None,
         write_enable: bool | None = None,
         read_auth: tuple[str, str] | None = None,
@@ -1831,9 +1874,11 @@ class ESP500Device(NETIODevice):
         response = ws_api.send_request(self, ws_type, ws_topic)
         return response["data"]
 
+    @positional_deprecated("write_enable", "write_password")
     def set_urlapi_state(
         self,
         protocol_enabled: bool | None = None,
+        *,
         write_enable: bool | None = None,
         write_password: str | None = None,
     ) -> None:
@@ -1864,7 +1909,7 @@ class ESP500Device(NETIODevice):
         return self.get_outputs_data()
 
     def upload_mqtt_client_key(self, key: str) -> None:
-        content = _check_pem(key, True, "MQTT client key")
+        content = _check_pem(key, "MQTT client key", private_key=True)
         ws_type = "SET"
         ws_topic = "protocols/mqtt/clientkeyupload"
         ws_data: dict[str, Any] = {}
@@ -1875,7 +1920,7 @@ class ESP500Device(NETIODevice):
         sleep(0.1)
 
     def upload_mqtt_client_certificate(self, cert: str) -> None:
-        content = _check_pem(cert, False, "MQTT client certificate")
+        content = _check_pem(cert, "MQTT client certificate", private_key=False)
         ws_type = "SET"
         ws_topic = "protocols/mqtt/clientcertupload"
         ws_data: dict[str, Any] = {}
@@ -1886,7 +1931,7 @@ class ESP500Device(NETIODevice):
         sleep(0.1)
 
     def upload_mqtt_ca_certificate(self, ca: str) -> None:
-        content = _check_pem(ca, False, "MQTT CA certificate")
+        content = _check_pem(ca, "MQTT CA certificate", private_key=False)
         ws_type = "SET"
         ws_topic = "protocols/mqtt/cacertupload"
         ws_data: dict[str, Any] = {}
@@ -2036,7 +2081,7 @@ class ESP500Device(NETIODevice):
         ws_type = "SET"
         ws_data: dict[str, Any] = {}
         with open(keyfile, "rb") as f:
-            content = _check_pem(f.read(), True, "HTTPS private key")
+            content = _check_pem(f.read(), "HTTPS private key", private_key=True)
         self.logger.debug(f"Uploading HTTPS private key to device {self.host}.")
         endpoint_data = ws_api.send_request(self, ws_type, topic, ws_data)
         endpoint = endpoint_data["data"]["uploadPath"]
@@ -2047,7 +2092,7 @@ class ESP500Device(NETIODevice):
         ws_type = "SET"
         ws_data = {}
         with open(certfile, "rb") as f:
-            content = _check_pem(f.read(), False, "HTTPS certificate")
+            content = _check_pem(f.read(), "HTTPS certificate", private_key=False)
         self.logger.debug(f"Uploading HTTPS certificate to device {self.host}.")
         endpoint_data = ws_api.send_request(self, ws_type, topic, ws_data)
         endpoint = endpoint_data["data"]["uploadPath"]
@@ -2125,12 +2170,12 @@ class ESP500Device(NETIODevice):
         if name in named and "port" in named[name]:
             port: Any = named[name]["port"]
             if isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= PORT_MAX:
-                return use_https, _own_port(use_https, port)
+                return use_https, _own_port(port, use_https=use_https)
         if use_https == self.use_https:
             return use_https, self.port
         # The configuration switches the server without giving its port
         current = self._require_config(self.get_server_settings(), "web server")
-        return use_https, _own_port(use_https, current["httpsPort" if use_https else "httpPort"])
+        return use_https, _own_port(current["httpsPort" if use_https else "httpPort"], use_https=use_https)
 
     def _log_in_after_import(self, requested: float, web_server: tuple[bool, int | None], **kwargs: Any) -> None:
         """
@@ -2149,11 +2194,11 @@ class ESP500Device(NETIODevice):
         self.password = kwargs.get("password", self.password)
         self._follow_web_server(
             requested,
-            use_https,
-            port,
-            CONFIG_IMPORT_RESTART_TIMEOUT,
-            "with the imported configuration",
-            "the configuration import",
+            use_https=use_https,
+            port=port,
+            timeout=CONFIG_IMPORT_RESTART_TIMEOUT,
+            back="with the imported configuration",
+            cause="the configuration import",
         )
 
     @override
@@ -2310,7 +2355,8 @@ class ESP500Device(NETIODevice):
         return self.get_system_info()["fwRevision"]
 
     @override
-    def set_periodic_restart(self, enable: bool | None = None, restart_period: int | None = None) -> None:
+    @positional_deprecated("enable", "restart_period")
+    def set_periodic_restart(self, *, enable: bool | None = None, restart_period: int | None = None) -> None:
         self.logger.debug(f"Setting periodic restart on device {self.host}")
         self.set_system_settings(periodic_restart=enable, restart_period=restart_period)
 
@@ -2320,10 +2366,12 @@ class ESP500Device(NETIODevice):
         self.set_system_settings(device_name=device_name)
 
     @override
+    @positional_deprecated("periodic_restart", "restart_period", "syslog_enable", "syslog_server", "syslog_port")
     def set_system_settings(
         self,
         device_name: str | None = None,
         port: int | None = None,
+        *,
         periodic_restart: bool | None = None,
         restart_period: int | None = None,
         syslog_enable: bool | None = None,
@@ -2550,8 +2598,10 @@ class ESP500Device(NETIODevice):
         return response.get("data", {})
 
     @override
+    @positional_deprecated("ntp_enabled", "ntp_server", "timezone", "time")
     def set_system_datetime(
         self,
+        *,
         ntp_enabled: bool | None = None,
         ntp_server: str | None = None,
         timezone: str | None = None,
@@ -2778,8 +2828,10 @@ class ESP500Device(NETIODevice):
         return response.get("data", {})
 
     @override
+    @positional_deprecated("http_enable", "http_port", "https_enable", "https_port")
     def set_server_settings(
         self,
+        *,
         http_enable: bool | None = None,
         http_port: int | None = None,
         https_enable: bool | None = None,
@@ -2834,15 +2886,15 @@ class ESP500Device(NETIODevice):
         self.ws = None
         self._follow_web_server(
             requested,
-            use_https,
-            _own_port(use_https, server_port),
-            WEB_SERVER_RESTART_TIMEOUT,
-            f"with its {scheme} server on port {server_port}",
-            "the change of its web server settings",
+            use_https=use_https,
+            port=_own_port(server_port, use_https=use_https),
+            timeout=WEB_SERVER_RESTART_TIMEOUT,
+            back=f"with its {scheme} server on port {server_port}",
+            cause="the change of its web server settings",
         )
 
     def _follow_web_server(
-        self, requested: float, use_https: bool, port: int | None, timeout: float, back: str, cause: str
+        self, requested: float, *, use_https: bool, port: int | None, timeout: float, back: str, cause: str
     ) -> None:
         """
         Points the device object at the web server the device runs after a restart, HTTPS or HTTP on port, None for the
@@ -2950,11 +3002,15 @@ class ESP500Device(NETIODevice):
         raise FeatureNotSupported("Output groups are only supported on firmware 5.4.0 and newer.")
 
     @override
-    def set_output_group_schedule(self, group_id: int, schedule_id: int, enabled: bool | None = None) -> None:
+    @positional_deprecated("enabled")
+    def set_output_group_schedule(self, group_id: int, schedule_id: int, *, enabled: bool | None = None) -> None:
         raise FeatureNotSupported("Output groups are only supported on firmware 5.4.0 and newer.")
 
     @override
-    def set_output_group_schedule_by_name(self, group_id: int, schedule_name: str, enabled: bool | None = None) -> None:
+    @positional_deprecated("enabled")
+    def set_output_group_schedule_by_name(
+        self, group_id: int, schedule_name: str, *, enabled: bool | None = None
+    ) -> None:
         raise FeatureNotSupported("Output groups are only supported on firmware 5.4.0 and newer.")
 
     @override
@@ -2967,7 +3023,8 @@ class ESP500Device(NETIODevice):
         raise FeatureNotSupported("NBUS is only supported on firmware 5.4.0 and newer.")
 
     @override
-    def set_nbus_settings(self, enabled: bool | None = None, role: NbusRole | None = None) -> None:
+    @positional_deprecated("enabled", "role")
+    def set_nbus_settings(self, *, enabled: bool | None = None, role: NbusRole | None = None) -> None:
         raise FeatureNotSupported("NBUS is only supported on firmware 5.4.0 and newer.")
 
     @override
@@ -3137,7 +3194,10 @@ class ESP500Device(NETIODevice):
         return len(self.get_firmware_updates_list()) > 0
 
     @override
-    def update_firmware_online(self, include_low_level_system: bool = False, version: str | None = None) -> NETIODevice:
+    @positional_deprecated("include_low_level_system", "version")
+    def update_firmware_online(
+        self, *, include_low_level_system: bool = False, version: str | None = None
+    ) -> NETIODevice:
         ws_type = "SET"
         ws_topic = "system/firmwarelist"
 

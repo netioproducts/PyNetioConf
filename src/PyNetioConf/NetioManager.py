@@ -11,6 +11,7 @@ import requests
 from PyNetioConf.exceptions import CommunicationError, InvalidParameterValueError
 
 from .constants import PORT_MAX
+from .deprecation import positional_deprecated
 from .ESPCore import esp_api, esp_device_init
 from .netio_device import NETIODevice
 
@@ -34,14 +35,15 @@ class NetioManager:
             if device.session_id != "" or device.ws is not None:
                 device.logout()
 
+    @positional_deprecated("keep_alive", "use_https")
     def init_device(
         self,
         host: str,
         username: str,
         password: str,
+        *,
         keep_alive: bool = True,
         use_https: bool = False,
-        *,
         port: int | None = None,
         **kwargs: Any,
     ) -> NETIODevice:
@@ -115,18 +117,25 @@ class NetioManager:
             replies with something other than JSON.
         """
         self._check_target(host, port)
-        existing = self._connected(host, port, username, use_https)
+        existing = self._connected(host, port, username, use_https=use_https)
         if existing is not None:
             return self._reuse(existing, password)
         try:
             netio_device = esp_device_init.initialize_esp(
-                host, username, password, keep_alive, self, use_https, port, **kwargs
+                host,
+                username,
+                password,
+                keep_alive=keep_alive,
+                netio_manager=self,
+                use_https=use_https,
+                port=port,
+                **kwargs,
             )
         except requests.exceptions.ConnectionError as error:
             raise CommunicationError(f"Couldn't connect to device {host}: {error}") from error
         return self._adopt(netio_device)
 
-    def _connected(self, host: str, port: int | None, username: str, use_https: bool) -> NETIODevice | None:
+    def _connected(self, host: str, port: int | None, username: str, *, use_https: bool) -> NETIODevice | None:
         """The device object this manager has for the user at this host, port and scheme, None without one."""
         for device in self._connected_devices:
             if (device.host, device.port, device.username, device.use_https) == (host, port, username, use_https):
@@ -211,10 +220,10 @@ class NetioManager:
             netio_device.host,
             netio_device.username,
             netio_device.password,
-            netio_device._keep_alive_flag,
-            self,
-            netio_device.use_https,
-            netio_device.port,
+            keep_alive=netio_device._keep_alive_flag,
+            netio_manager=self,
+            use_https=netio_device.use_https,
+            port=netio_device.port,
             **kwargs,
         )
         self._connected_devices[index] = updated_device

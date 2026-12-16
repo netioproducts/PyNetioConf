@@ -79,6 +79,7 @@ class NETIODevice(ABC):
         password: str,
         sn_number: str,
         hostname: str,
+        *,
         keep_alive: bool = True,
         netio_manager: Optional["NetioManager"] = None,
         use_https: bool = False,
@@ -200,7 +201,7 @@ class NETIODevice(ABC):
 
     # region Session
     @abstractmethod
-    def login(self, username: str, password: str, logout: bool = False) -> str:
+    def login(self, username: str, password: str, *, logout: bool = False) -> str:
         """
         Logs in to the device.
 
@@ -529,7 +530,7 @@ class NETIODevice(ABC):
         pass
 
     @abstractmethod
-    def set_output_schedule(self, output_id: int, schedule_id: int, enabled: bool | None = None) -> None:
+    def set_output_schedule(self, output_id: int, schedule_id: int, *, enabled: bool | None = None) -> None:
         """
         Sets the schedule an output follows, by the schedule's id, and whether it follows it.
 
@@ -607,7 +608,7 @@ class NETIODevice(ABC):
         pass
 
     @abstractmethod
-    def set_output_schedule_by_name(self, output_id: int, schedule_name: str, enabled: bool | None = None) -> None:
+    def set_output_schedule_by_name(self, output_id: int, schedule_name: str, *, enabled: bool | None = None) -> None:
         """
         Sets the schedule an output follows, by the schedule's name, and whether it follows it.
 
@@ -852,7 +853,7 @@ class NETIODevice(ABC):
         pass
 
     @abstractmethod
-    def set_output_group_schedule(self, group_id: int, schedule_id: int, enabled: bool | None = None) -> None:
+    def set_output_group_schedule(self, group_id: int, schedule_id: int, *, enabled: bool | None = None) -> None:
         """
         Sets an output group's schedule, which switches the group's outputs while it runs. The outputs' own schedules
         are off while it does, and come back when it stops. Experimental: output groups came with firmware 5.4.0, which
@@ -878,7 +879,9 @@ class NETIODevice(ABC):
         pass
 
     @abstractmethod
-    def set_output_group_schedule_by_name(self, group_id: int, schedule_name: str, enabled: bool | None = None) -> None:
+    def set_output_group_schedule_by_name(
+        self, group_id: int, schedule_name: str, *, enabled: bool | None = None
+    ) -> None:
         """
         Sets an output group's schedule by the schedule's name: outputs.groups.set_schedule() with its id.
         Experimental: output groups came with firmware 5.4.0, which isn't released yet.
@@ -944,7 +947,7 @@ class NETIODevice(ABC):
         pass
 
     @abstractmethod
-    def set_nbus_settings(self, enabled: bool | None = None, role: NbusRole | None = None) -> None:
+    def set_nbus_settings(self, *, enabled: bool | None = None, role: NbusRole | None = None) -> None:
         """
         Enables or disables NBUS and sets the device's role on the line. None keeps the value the device has. Making
         a master an enabled slave drops its clients with their outputs and inputs. Experimental: NBUS came with
@@ -1333,6 +1336,7 @@ class NETIODevice(ABC):
         self,
         device_name: str | None = None,
         port: int | None = None,
+        *,
         periodic_restart: bool | None = None,
         restart_period: int | None = None,
         syslog_enable: bool | None = None,
@@ -1453,7 +1457,7 @@ class NETIODevice(ABC):
         pass
 
     @abstractmethod
-    def set_periodic_restart(self, enable: bool | None = None, restart_period: int | None = None) -> None:
+    def set_periodic_restart(self, *, enable: bool | None = None, restart_period: int | None = None) -> None:
         """
         Turns the periodic restart on or off and sets its period: system.set_settings() with these two. None keeps
         the value the device has.
@@ -1816,6 +1820,7 @@ class NETIODevice(ABC):
     def set_urlapi_state(
         self,
         protocol_enabled: bool | None = None,
+        *,
         write_enable: bool | None = None,
         write_password: str | None = None,
     ) -> None:
@@ -1861,6 +1866,7 @@ class NETIODevice(ABC):
         self,
         protocol_enabled: bool | None = None,
         port: int | None = None,
+        *,
         ip_filter_enabled: bool | None = None,
         ip_from: str | None = None,
         ip_to: str | None = None,
@@ -2039,6 +2045,7 @@ class NETIODevice(ABC):
     def set_json_api_state(
         self,
         protocol_enabled: bool | None = None,
+        *,
         read_enable: bool | None = None,
         write_enable: bool | None = None,
         read_auth: tuple[str, str] | None = None,
@@ -2298,6 +2305,7 @@ class NETIODevice(ABC):
         self,
         protocol_enabled: bool | None = None,
         port: int | None = None,
+        *,
         read_enabled: bool | None = None,
         read_auth: tuple[str, str] | None = None,
         write_enabled: bool | None = None,
@@ -2348,6 +2356,7 @@ class NETIODevice(ABC):
     def set_xml_api_state(
         self,
         protocol_enabled: bool | None = None,
+        *,
         read_enable: bool | None = None,
         write_enable: bool | None = None,
         read_auth: tuple[str, str] | None = None,
@@ -2471,21 +2480,21 @@ class NETIODevice(ABC):
         pass
 
     @abstractmethod
-    def create_rule(self, enable: bool, name: str, config: dict[str, Any]) -> None:
+    def create_rule(self, name: str, config: dict[str, Any], *, enable: bool) -> None:
         """
         Creates a rule. Returns once the device lists it, at least BLOCK_CREATE_SETTLE (1) second after the device's
         answer.
 
         Parameters
         ----------
-        enable : bool
-            Whether the rule is enabled once it's created.
         name : str
             The rule's name, 1 to 15 bytes as UTF-8 (15 ASCII characters) without "/".
         config : dict[str, Any]
             The rule's configuration with its "conditions", "filters" and "actions", in the format of the "config" that
             rules.get() returns. "conditions" and "actions" are required, and the config takes at most 1024 bytes as
             JSON.
+        enable : bool
+            Whether the rule is enabled once it's created.
 
         Raises
         ------
@@ -2499,7 +2508,7 @@ class NETIODevice(ABC):
         pass
 
     @abstractmethod
-    def set_rule(self, name: str, enabled: bool | None = None, config: dict[str, Any] | None = None) -> None:
+    def set_rule(self, name: str, *, enabled: bool | None = None, config: dict[str, Any] | None = None) -> None:
         """
         Changes an existing rule: enables or disables it, or replaces its configuration. None keeps the value the
         device has. A rule can't be renamed.
@@ -2600,21 +2609,21 @@ class NETIODevice(ABC):
         pass
 
     @abstractmethod
-    def create_watchdog(self, enable: bool, name: str, config: dict[str, Any]) -> None:
+    def create_watchdog(self, name: str, config: dict[str, Any], *, enable: bool) -> None:
         """
         Creates a watchdog. Returns once the device lists it, at least BLOCK_CREATE_SETTLE (1) second after the
         device's answer.
 
         Parameters
         ----------
-        enable : bool
-            Whether the watchdog is enabled once it's created.
         name : str
             The watchdog's name, 1 to 15 bytes as UTF-8 (15 ASCII characters) without "/".
         config : dict[str, Any]
             The watchdog's configuration, such as "target", "pingInterval", "timeout" and "maxRestarts", in the format
             of the "config" that watchdogs.get() returns. "target", "pingInterval", "maxTimeouts", "timeToReboot" and
             "maxRestarts" are required, and the config takes at most 1024 bytes as JSON.
+        enable : bool
+            Whether the watchdog is enabled once it's created.
 
         Raises
         ------
@@ -2628,7 +2637,7 @@ class NETIODevice(ABC):
         pass
 
     @abstractmethod
-    def set_watchdog(self, name: str, enabled: bool | None = None, config: dict[str, Any] | None = None) -> None:
+    def set_watchdog(self, name: str, *, enabled: bool | None = None, config: dict[str, Any] | None = None) -> None:
         """
         Changes an existing watchdog: enables or disables it, or replaces its configuration. None keeps the value the
         device has. A watchdog can't be renamed.
@@ -2910,15 +2919,13 @@ class NETIODevice(ABC):
         pass
 
     @abstractmethod
-    def create_pab(self, enable: bool, name: str, config: dict[str, Any]) -> None:
+    def create_pab(self, name: str, config: dict[str, Any], *, enable: bool) -> None:
         """
         Creates a PAB. Returns once the device lists it, at least BLOCK_CREATE_SETTLE (1) second after the device's
         answer.
 
         Parameters
         ----------
-        enable : bool
-            Whether the PAB is enabled once it's created.
         name : str
             The PAB's name, 1 to 15 bytes as UTF-8 (15 ASCII characters) without "/".
         config : dict[str, Any]
@@ -2926,6 +2933,8 @@ class NETIODevice(ABC):
             "config" that pabs.get() returns. "type" is "RANGE", "ZONES" or "DAYLIGHT"; RANGE needs "source",
             "lowerBound", "upperBound" and "timeHysteresis", ZONES "source", "thresholds" and "timeHysteresis". The
             config takes at most 1024 bytes as JSON.
+        enable : bool
+            Whether the PAB is enabled once it's created.
 
         Raises
         ------
@@ -2941,7 +2950,7 @@ class NETIODevice(ABC):
         pass
 
     @abstractmethod
-    def set_pab(self, name: str, enabled: bool | None = None, config: dict[str, Any] | None = None) -> None:
+    def set_pab(self, name: str, *, enabled: bool | None = None, config: dict[str, Any] | None = None) -> None:
         """
         Changes an existing PAB: enables or disables it, or replaces its configuration. None keeps the value the
         device has. A PAB can't be renamed, and the firmware up to 5.4.0 doesn't handle a change of its "source": delete
@@ -3142,6 +3151,7 @@ class NETIODevice(ABC):
     @abstractmethod
     def set_system_datetime(
         self,
+        *,
         ntp_enabled: bool | None = None,
         ntp_server: str | None = None,
         timezone: str | None = None,
@@ -3310,6 +3320,7 @@ class NETIODevice(ABC):
     @abstractmethod
     def set_server_settings(
         self,
+        *,
         http_enable: bool | None = None,
         http_port: int | None = None,
         https_enable: bool | None = None,
@@ -3433,7 +3444,7 @@ class NETIODevice(ABC):
 
     @abstractmethod
     def update_firmware_online(
-        self, include_low_level_system: bool = False, version: str | None = None
+        self, *, include_low_level_system: bool = False, version: str | None = None
     ) -> "NETIODevice":
         """
         Updates the device to firmware the NETIO update server offers, like "Update device firmware" in the web
