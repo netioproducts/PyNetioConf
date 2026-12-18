@@ -2534,8 +2534,8 @@ class NETIODevice(ABC):
     @abstractmethod
     def delete_rule_by_name(self, name: str) -> None:
         """
-        Deletes a rule by its name. The firmware up to 5.4.0 doesn't handle a delete within about 10 s of the rule's
-        last change or action, or of another delete.
+        Deletes a rule by its name, and returns once the device no longer lists it. The firmware up to 5.4.0 doesn't
+        handle a delete within about 10 s of the rule's last change or action, or of another delete.
 
         Parameters
         ----------
@@ -2546,6 +2546,8 @@ class NETIODevice(ABC):
         ------
         ElementNotFound
             There is no rule of that name.
+        CommunicationError
+            The device still lists the rule 5 s after it answered the delete.
         """
         pass
 
@@ -2663,8 +2665,8 @@ class NETIODevice(ABC):
     @abstractmethod
     def delete_watchdog_by_name(self, name: str) -> None:
         """
-        Deletes a watchdog by its name. The firmware up to 5.4.0 doesn't handle a delete within about 10 s of the
-        watchdog's last change or action, or of another delete.
+        Deletes a watchdog by its name, and returns once the device no longer lists it. The firmware up to 5.4.0
+        doesn't handle a delete within about 10 s of the watchdog's last change or action, or of another delete.
 
         Parameters
         ----------
@@ -2675,6 +2677,8 @@ class NETIODevice(ABC):
         ------
         ElementNotFound
             There is no watchdog of that name.
+        CommunicationError
+            The device still lists the watchdog 5 s after it answered the delete.
         """
         pass
 
@@ -2977,8 +2981,8 @@ class NETIODevice(ABC):
     @abstractmethod
     def delete_pab_by_name(self, pab_name: str) -> None:
         """
-        Deletes a PAB by its name. The firmware up to 5.4.0 doesn't handle a delete within about 10 s of the PAB's last
-        change, or of another delete.
+        Deletes a PAB by its name, and returns once the device no longer lists it. The firmware up to 5.4.0 doesn't
+        handle a delete within about 10 s of the PAB's last change, or of another delete.
 
         Parameters
         ----------
@@ -2989,6 +2993,8 @@ class NETIODevice(ABC):
         ------
         ElementNotFound
             There is no PAB of that name.
+        CommunicationError
+            The device still lists the PAB 5 s after it answered the delete.
         """
         pass
 

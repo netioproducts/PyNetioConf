@@ -176,6 +176,10 @@ Changes up to 0.2.0 are in [CHANGELOG.txt](CHANGELOG.txt), in an older format.
   "Unable to reach host", and on firmware 5.1.x `ping()` logs at debug level instead of a warning at every call.
 - The device classes' constructors take `keep_alive`, `netio_manager`, `use_https` and `port` by keyword only, which
   breaks code that built a device object itself and not through `init_device()`.
+- `rules.delete()`, `pabs.delete()` and `watchdogs.delete()` return once the device no longer lists the element, a
+  second after its answer at the earliest, and raise `CommunicationError` when it still lists it after 5 s. The device
+  answers a delete before it removes the element, so a read right after one could still find it, and the firmware
+  doesn't handle a read while it removes the element.
 
 ### Deprecated
 

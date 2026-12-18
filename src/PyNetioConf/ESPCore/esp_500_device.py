@@ -44,6 +44,7 @@ from .. import NetioManager
 from ..constants import (
     BLOCK_CONFIG_MAX,
     BLOCK_CREATE_SETTLE,
+    BLOCK_DELETE_SETTLE,
     BLOCK_LISTED_INTERVAL,
     BLOCK_LISTED_TIMEOUT,
     BLOCK_NAME_MAX,
@@ -1216,6 +1217,37 @@ class ESP500Device(NETIODevice):
                 )
             sleep(BLOCK_LISTED_INTERVAL)
 
+    def _delete_block(
+        self,
+        kind: str,
+        topic: str,
+        name: str,
+        get: Callable[[str], Any],
+        listed: Callable[[], list[dict[str, Any]]],
+    ) -> None:
+        """
+        Sends the delete of a rule, PAB or watchdog that exists, and returns when the device neither lists it nor gives
+        it by name: it answers before it removes the element. The first read waits BLOCK_DELETE_SETTLE.
+        """
+        get(name)
+        self.logger.debug(f"Attempting to delete {kind} {name} on device {self.host}.")
+        _ = ws_api.send_request(self, "SET", topic, {"name": name})
+        sent = perf_counter()
+        # A concession to the firmware, to go once it is fixed: it doesn't handle a read while it removes the element
+        sleep(BLOCK_DELETE_SETTLE)
+        while True:
+            if all(item["name"] != name for item in listed()):
+                try:
+                    get(name)
+                except ElementNotFound:
+                    return
+            if perf_counter() - sent > BLOCK_LISTED_TIMEOUT:
+                raise CommunicationError(
+                    f"Device {self.host} answered the delete of {kind} {name} but still gives it "
+                    f"{BLOCK_LISTED_TIMEOUT} s later"
+                )
+            sleep(BLOCK_LISTED_INTERVAL)
+
     def _create_configurable_block(
         self,
         kind: str,
@@ -1385,12 +1417,7 @@ class ESP500Device(NETIODevice):
 
     @override
     def delete_watchdog_by_name(self, name: str) -> None:
-        topic = "wdtpingers/delete"
-        ws_type = "SET"
-        ws_data = {"name": name}
-        self.get_watchdog_by_name(name)
-        self.logger.debug(f"Attempting to delete watchdog {name} on device {self.host}.")
-        _ = ws_api.send_request(self, ws_type, topic, ws_data)
+        self._delete_block("watchdog", "wdtpingers/delete", name, self.get_watchdog_by_name, self.get_watchdogs)
 
     @override
     def get_enabled_watchdogs(self) -> list[dict[str, Any]]:
@@ -1506,29 +1533,11 @@ class ESP500Device(NETIODevice):
 
     @override
     def delete_rule_by_name(self, name: str) -> None:
-        # Check for rule existing, error out if it doesn't
-        try:
-            self.get_rule_by_name(name)
-        except ElementNotFound:
-            raise ElementNotFound(f"Rule {name} not found on device {self.host}")
-        topic = "/rules/delete"
-        ws_type = "SET"
-        ws_data = {"name": name}
-        self.logger.debug(f"Attempting to delete rule {name} on device {self.host}.")
-        ws_api.send_request(self, ws_type, topic, ws_data)
+        self._delete_block("rule", "/rules/delete", name, self.get_rule_by_name, self.get_rules)
 
     @override
     def delete_pab_by_name(self, pab_name: str) -> None:
-        # Check for PAB existing, error out if it doesn't
-        try:
-            self.get_pab_by_name(pab_name)
-        except ElementNotFound:
-            raise ElementNotFound(f"PAB {pab_name} not found on device {self.host}")
-        topic = "/pab/delete"
-        ws_type = "SET"
-        ws_data = {"name": pab_name}
-        self.logger.debug(f"Attempting to delete PAB {pab_name} on device {self.host}.")
-        ws_api.send_request(self, ws_type, topic, ws_data)
+        self._delete_block("PAB", "/pab/delete", pab_name, self.get_pab_by_name, self.get_pabs)
 
     @override
     def get_active_protocols(self) -> list[int]:

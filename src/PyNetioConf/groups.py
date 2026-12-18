@@ -1058,8 +1058,8 @@ class Rules(_Group):
 
     def delete(self, name: str) -> None:
         """
-        Deletes a rule by its name. The firmware up to 5.4.0 doesn't handle a delete within about 10 s of the rule's
-        last change or action, or of another delete.
+        Deletes a rule by its name, and returns once the device no longer lists it. The firmware up to 5.4.0 doesn't
+        handle a delete within about 10 s of the rule's last change or action, or of another delete.
 
         Full documentation: `NETIODevice.delete_rule_by_name`.
         """
@@ -1123,8 +1123,8 @@ class Watchdogs(_Group):
 
     def delete(self, name: str) -> None:
         """
-        Deletes a watchdog by its name. The firmware up to 5.4.0 doesn't handle a delete within about 10 s of the
-        watchdog's last change or action, or of another delete.
+        Deletes a watchdog by its name, and returns once the device no longer lists it. The firmware up to 5.4.0
+        doesn't handle a delete within about 10 s of the watchdog's last change or action, or of another delete.
 
         Full documentation: `NETIODevice.delete_watchdog_by_name`.
         """
@@ -1189,8 +1189,8 @@ class Pabs(_Group):
 
     def delete(self, pab_name: str) -> None:
         """
-        Deletes a PAB by its name. The firmware up to 5.4.0 doesn't handle a delete within about 10 s of the PAB's last
-        change, or of another delete.
+        Deletes a PAB by its name, and returns once the device no longer lists it. The firmware up to 5.4.0 doesn't
+        handle a delete within about 10 s of the PAB's last change, or of another delete.
 
         Full documentation: `NETIODevice.delete_pab_by_name`.
         """
