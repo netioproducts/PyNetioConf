@@ -100,7 +100,7 @@ SCHEDULE_ID_MAX = 4294967295  # The largest scheduleId firmware 5.4.0 takes
 BLOCK_CREATE_SETTLE = 1.0
 # A concession to the firmware, to go once it is fixed: it doesn't handle a read while it removes an element, so a
 # delete waits this long before it reads the list
-BLOCK_DELETE_SETTLE = 1.0
+BLOCK_DELETE_SETTLE = 2.0
 BLOCK_LISTED_TIMEOUT = 5  # How long a create or delete waits for the device's list to show the change
 BLOCK_LISTED_INTERVAL = 0.2  # Time between two reads of the list while waiting
 

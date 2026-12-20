@@ -54,6 +54,11 @@ from .esp_530_device import ESP530Device
 from .ws_transport import Connection
 
 
+def _plain_sn(device_sn: str) -> str:
+    """Returns a serial number without separators and in lower case, to compare two spellings of one."""
+    return device_sn.replace(":", "").replace("-", "").lower()
+
+
 class ESP540Device(ESP530Device):
     """
     Controls a device with firmware 5.4.x or a newer 5.x.
@@ -559,8 +564,11 @@ class ESP540Device(ESP530Device):
             waiting = [
                 device["deviceSN"]
                 for device in devices
-                # A device listed after a boot with NBUS disabled has no outputs field
-                if device["status"] == "Online" and not ("outputs" in device and device["outputs"])
+                # The device's own row isn't one the search found. A device listed after a boot with NBUS disabled has
+                # no outputs field
+                if not self._is_own_sn(str(device["deviceSN"]))
+                and device["status"] == "Online"
+                and not ("outputs" in device and device["outputs"])
             ]
             if not waiting:
                 sleep(NBUS_DISCOVER_SAVE)
@@ -585,29 +593,45 @@ class ESP540Device(ESP530Device):
         # A device without NBUS answers {}
         return data["items"] if data else []
 
+    def _is_own_sn(self, device_sn: str) -> bool:
+        """Returns whether device_sn is the device's own serial number, which a master lists itself with."""
+        return _plain_sn(device_sn) == _plain_sn(self.sn_number)
+
     def _nbus_device_sn(self, device_sn: str, listed: list[str]) -> str:
         """
-        Returns the device's MAC as the master lists it, 12 lower-case hex digits. Raises InvalidParameterValueError
-        for a device_sn that isn't a string and ElementNotFound for one not in listed: the firmware answers OK to an
-        unlisted one.
+        Returns the deviceSN in listed that device_sn names, in any case and with or without separators. Raises
+        InvalidParameterValueError for a device_sn that isn't a string and ElementNotFound for one not in listed: the
+        firmware answers OK to an unlisted one.
         """
         if not isinstance(device_sn, str):
             raise InvalidParameterValueError(f"The NBUS device has to be given by its deviceSN, not {device_sn!r}")
-        normalized = device_sn.replace(":", "").replace("-", "").lower()
-        if normalized not in listed:
-            raise ElementNotFound(f"Device {self.host} doesn't list the NBUS device {device_sn}, only {listed}")
-        return normalized
+        plain = _plain_sn(device_sn)
+        for listed_sn in listed:
+            if _plain_sn(listed_sn) == plain:
+                return listed_sn
+        raise ElementNotFound(f"Device {self.host} doesn't list the NBUS device {device_sn}, only {listed}")
+
+    def _nbus_client_sn(self, device_sn: str, listed: list[str], own_refusal: str) -> str:
+        """
+        Returns the deviceSN in listed of the client that device_sn names. Raises as _nbus_device_sn() does, and
+        InvalidParameterValueError with own_refusal for the device's own serial number: the device isn't its own client.
+        """
+        listed_sn = self._nbus_device_sn(device_sn, listed)
+        if self._is_own_sn(listed_sn):
+            raise InvalidParameterValueError(f"{device_sn} is device {self.host} itself, {own_refusal}")
+        return listed_sn
 
     def _listed_nbus_devices(self) -> list[str]:
-        """Returns the deviceSNs of the NBUS devices the master lists."""
+        """Returns the deviceSNs the device lists: on a master its own, then its clients' in line order."""
         return [str(device["deviceSN"]) for device in self.get_nbus_devices()]
 
     @override
     @experimental("NBUS", "5.4.0")
     def delete_nbus_device(self, device_sn: str) -> None:
+        own_refusal = "which stays in its own list: nbus.delete_device() takes a client"
         ws_type = "SET"
         ws_topic = "nbus/devices/delete"
-        ws_data = {"deviceSN": self._nbus_device_sn(device_sn, self._listed_nbus_devices())}
+        ws_data = {"deviceSN": self._nbus_client_sn(device_sn, self._listed_nbus_devices(), own_refusal)}
 
         self.logger.debug(f"Deleting the NBUS device {device_sn} on device {self.host}")
         _ = ws_api.send_request(self, ws_type, ws_topic, ws_data)
@@ -616,9 +640,10 @@ class ESP540Device(ESP530Device):
     @override
     @experimental("NBUS", "5.4.0")
     def locate_nbus_device(self, device_sn: str) -> None:
+        own_refusal = "which system.locate() locates: nbus.locate_device() takes a client"
         ws_type = "SET"
         ws_topic = "nbus/devices/locate"
-        ws_data = {"deviceSN": self._nbus_device_sn(device_sn, self._listed_nbus_devices())}
+        ws_data = {"deviceSN": self._nbus_client_sn(device_sn, self._listed_nbus_devices(), own_refusal)}
 
         self.logger.debug(f"Locating the NBUS device {device_sn} on device {self.host}")
         _ = ws_api.send_request(self, ws_type, ws_topic, ws_data)
@@ -628,13 +653,17 @@ class ESP540Device(ESP530Device):
     def set_nbus_device_order(self, device_sns: list[str]) -> None:
         if not isinstance(device_sns, list):
             raise InvalidParameterValueError(f"The order has to be a list of deviceSNs, not {device_sns!r}")
+        own_refusal = "which stays first: nbus.set_device_order() takes the clients"
         listed = self._listed_nbus_devices()
-        order = [self._nbus_device_sn(device_sn, listed) for device_sn in device_sns]
-        if sorted(order) != sorted(listed):
-            raise InvalidParameterValueError(f"The order has to name each NBUS device once, {listed}, not {device_sns}")
+        clients = [listed_sn for listed_sn in listed if not self._is_own_sn(listed_sn)]
+        order = [self._nbus_client_sn(device_sn, listed, own_refusal) for device_sn in device_sns]
+        if sorted(order) != sorted(clients):
+            raise InvalidParameterValueError(
+                f"The order has to name each NBUS client once, {clients}, not {device_sns}"
+            )
         ws_type = "SET"
         ws_topic = "nbus/devices/order"
-        # Every device with its 0-based place, as the web interface sends it
+        # Every client with its 0-based place among the clients, as the web interface sends it
         ws_data = {"items": [{"deviceSN": device_sn, "order": place} for place, device_sn in enumerate(order)]}
 
         self.logger.debug(f"Setting the NBUS device order to {order} on device {self.host}")
@@ -669,8 +698,10 @@ class ESP540Device(ESP530Device):
             )
 
     def _nbus_outputs_not_in_group(self, device_sn: str, group_id: int) -> dict[int, int]:
-        """The outputs of the NBUS device that aren't in the group, each with the group it is in."""
-        outputs = [int(item["id"]) for item in self.get_nbus_mapping() if item["deviceSN"] == device_sn]
+        """The outputs of the listed NBUS device that aren't in the group, each with the group it is in."""
+        # The mapping names no device for the device's own outputs
+        mapped_sn = None if self._is_own_sn(device_sn) else device_sn
+        outputs = [int(item["id"]) for item in self.get_nbus_mapping() if item["deviceSN"] == mapped_sn]
         groups = {int(item["id"]): int(item["groupId"]) for item in self.get_outputs_list()}
         return {output: groups[output] for output in outputs if groups[output] != group_id}
 

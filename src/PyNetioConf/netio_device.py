@@ -1015,19 +1015,21 @@ class NETIODevice(ABC):
     @abstractmethod
     def get_nbus_devices(self) -> list[dict[str, Any]]:
         """
-        Lists the master's clients in line order, without the master. Experimental: NBUS came with firmware 5.4.0,
-        which isn't released yet.
+        Lists the devices of the line a master runs: the master itself first, then its clients in line order.
+        Experimental: NBUS came with firmware 5.4.0, which isn't released yet.
 
         Returns
         -------
         list[dict[str, Any]]
-            One dict per client: deviceSN (its MAC, 12 lower-case hex digits), deviceName, brandModel, nbusRole,
-            fwVersion, status (Online or Offline), outputFrom and outputTo (the master's ids of its outputs, 0 without
-            outputs), and outputs, a list of {"id": <the client's own output number>, "name": <the master's name for
-            it>}. Until a client has reported, deviceName reads "name" and fwVersion "fwVersion"; the firmware up to
+            One dict per device: deviceSN (its serial number, 12 hex digits), deviceName, brandModel, nbusRole,
+            fwVersion, status (Online or Offline), outputFrom and outputTo (the master's ids of its first and last
+            output, 0 without outputs), and outputs, a list of {"id": <the master's id of the output>, "name": <the
+            master's name for it>}. The first dict is the device itself, with its own outputs, always Online, and
+            its deviceSN in upper case; a client's is in lower case, and the methods that take a deviceSN take either
+            case. Until a client has reported, deviceName reads "name" and fwVersion "fwVersion"; the firmware up to
             5.4.0 keeps the name and version a client had when it was first discovered. After the master booted with
-            NBUS disabled, the items have no outputFrom, outputTo or outputs. A slave, or a device without NBUS, lists
-            nothing.
+            NBUS disabled, a client's dict has no outputFrom, outputTo or outputs. A slave, or a device without NBUS,
+            lists nothing.
 
         Raises
         ------
@@ -1046,12 +1048,12 @@ class NETIODevice(ABC):
         Parameters
         ----------
         device_sn : str
-            The client's deviceSN, its MAC, with or without separators.
+            The client's deviceSN, in any case and with or without separators.
 
         Raises
         ------
         InvalidParameterValueError
-            device_sn isn't a string.
+            device_sn isn't a string, or it is the device's own: the master stays in its list.
         ElementNotFound
             The master doesn't list the device.
         FeatureNotSupported
@@ -1068,12 +1070,12 @@ class NETIODevice(ABC):
         Parameters
         ----------
         device_sn : str
-            The client's deviceSN, its MAC, with or without separators.
+            The client's deviceSN, in any case and with or without separators.
 
         Raises
         ------
         InvalidParameterValueError
-            device_sn isn't a string.
+            device_sn isn't a string, or it is the device's own: system.locate() locates the device itself.
         ElementNotFound
             The master doesn't list the device.
         FeatureNotSupported
@@ -1084,19 +1086,19 @@ class NETIODevice(ABC):
     @abstractmethod
     def set_nbus_device_order(self, device_sns: list[str]) -> None:
         """
-        Puts the clients in a new order. Their outputs move with them and get new ids, keeping their names, groups,
-        schedules and delays; rules, PABs, watchdogs and the inputs don't follow. Experimental: NBUS came with firmware
-        5.4.0, which isn't released yet.
+        Puts the clients in a new order; the master itself stays first in the device list. Their outputs move with them
+        and get new ids, keeping their names, groups, schedules and delays; rules, PABs, watchdogs and the inputs don't
+        follow. Experimental: NBUS came with firmware 5.4.0, which isn't released yet.
 
         Parameters
         ----------
         device_sns : list[str]
-            Every client's deviceSN once, in the new order.
+            Every client's deviceSN once, in the new order, each in any case and with or without separators.
 
         Raises
         ------
         InvalidParameterValueError
-            device_sns isn't a list of strings naming every client once.
+            device_sns isn't a list of strings naming every client once, or it names the device itself.
         ElementNotFound
             The master doesn't list one of the devices.
         FeatureNotSupported
@@ -1107,14 +1109,15 @@ class NETIODevice(ABC):
     @abstractmethod
     def set_nbus_device_group(self, device_sn: str, group_id: int) -> None:
         """
-        Puts every output of a client into an output group of the master, or takes them out of every group with 0
-        (groupId in outputs.get_data()). The client's own groups stay. Experimental: NBUS came with firmware 5.4.0,
-        which isn't released yet.
+        Puts every output of a listed device, a client or the master itself, into an output group of the master, or
+        takes them out of every group with 0 (groupId in outputs.get_data()). A client's own groups stay. Experimental:
+        NBUS came with firmware 5.4.0, which isn't released yet.
 
         Parameters
         ----------
         device_sn : str
-            The client's deviceSN, its MAC, with or without separators.
+            The deviceSN of a client, or the device's own for the master's own outputs, in any case and with or
+            without separators.
         group_id : int
             The group, 1 to OUTPUT_GROUP_COUNT (4), or 0 for no group.
 
@@ -1123,9 +1126,10 @@ class NETIODevice(ABC):
         InvalidParameterValueError
             device_sn isn't a string, or the group id is outside 0 to OUTPUT_GROUP_COUNT.
         ElementNotFound
-            The master doesn't list the device.
+            The master doesn't list the device. A slave doesn't list itself.
         DeviceError
-            With the code `ConfigNotApplied`: the device answered OK and an output of the client isn't in the group.
+            With the code `ConfigNotApplied`: the device answered OK and an output of the device named isn't in the
+            group.
         FeatureNotSupported
             The firmware is older than 5.4.0.
         """

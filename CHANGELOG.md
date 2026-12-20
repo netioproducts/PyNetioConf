@@ -52,10 +52,13 @@ Changes up to 0.2.0 are in [CHANGELOG.txt](CHANGELOG.txt), in an older format.
 - NBUS, on firmware 5.4.0 and newer: `has_nbus()`, `get_nbus_settings()`, `set_nbus_settings(enabled, role)` with an
   `NbusRole` from `constants`, `discover_nbus_devices(timeout)`, `get_nbus_devices()`, `delete_nbus_device(device_sn)`,
   `locate_nbus_device(device_sn)`, `set_nbus_device_order(device_sns)`, `set_nbus_device_group(device_sn, group_id)`,
-  which puts every output of a client into an output group and raises `DeviceError` (`ConfigNotApplied`) when they
-  aren't in it within 2 s, and `get_nbus_mapping()`. Experimental until firmware 5.4.0 is released, like the output
-  groups. `has_nbus()` returns `False` on older firmware, where the other NBUS methods raise `FeatureNotSupported`, and
-  on a 5.4.0 device without NBUS, where the settings and the discover raise it.
+  which puts every output of a listed device into an output group and raises `DeviceError` (`ConfigNotApplied`) when
+  they aren't in it within 2 s, and `get_nbus_mapping()`. `get_nbus_devices()` lists the master itself first, then its
+  clients, each with the master's ids of its outputs. The delete, the locate and the order take the clients and raise
+  `InvalidParameterValueError` for the device's own serial number; `set_nbus_device_group()` takes it too, for the
+  master's own outputs. A serial number is taken in any case. Experimental until firmware 5.4.0 is released, like the
+  output groups. `has_nbus()` returns `False` on older firmware, where the other NBUS methods raise
+  `FeatureNotSupported`, and on a 5.4.0 device without NBUS, where the settings and the discover raise it.
 - On an NBUS master, the output methods take the clients' outputs, and `set_outputs_unified()` switches them too; the
   input methods take the clients' inputs. `output_count` and `input_count` stay the device's own. An output that has
   left the line since the master's output list was last read is refused by the device, as `DeviceError` or
@@ -176,8 +179,8 @@ Changes up to 0.2.0 are in [CHANGELOG.txt](CHANGELOG.txt), in an older format.
   "Unable to reach host", and on firmware 5.1.x `ping()` logs at debug level instead of a warning at every call.
 - The device classes' constructors take `keep_alive`, `netio_manager`, `use_https` and `port` by keyword only, which
   breaks code that built a device object itself and not through `init_device()`.
-- `rules.delete()`, `pabs.delete()` and `watchdogs.delete()` return once the device no longer lists the element, a
-  second after its answer at the earliest, and raise `CommunicationError` when it still lists it after 5 s. The device
+- `rules.delete()`, `pabs.delete()` and `watchdogs.delete()` return once the device no longer lists the element, two
+  seconds after its answer at the earliest, and raise `CommunicationError` when it still lists it after 5 s. The device
   answers a delete before it removes the element, so a read right after one could still find it, and the firmware
   doesn't handle a read while it removes the element.
 

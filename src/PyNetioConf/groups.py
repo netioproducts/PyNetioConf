@@ -945,8 +945,8 @@ class Nbus(_Group):
 
     def get_devices(self) -> list[dict[str, Any]]:
         """
-        Lists the master's clients in line order, without the master. Experimental: NBUS came with firmware 5.4.0,
-        which isn't released yet.
+        Lists the devices of the line a master runs: the master itself first, then its clients in line order.
+        Experimental: NBUS came with firmware 5.4.0, which isn't released yet.
 
         Full documentation: `NETIODevice.get_nbus_devices`.
         """
@@ -973,9 +973,9 @@ class Nbus(_Group):
 
     def set_device_order(self, device_sns: list[str]) -> None:
         """
-        Puts the clients in a new order. Their outputs move with them and get new ids, keeping their names, groups,
-        schedules and delays; rules, PABs, watchdogs and the inputs don't follow. Experimental: NBUS came with firmware
-        5.4.0, which isn't released yet.
+        Puts the clients in a new order; the master itself stays first in the device list. Their outputs move with them
+        and get new ids, keeping their names, groups, schedules and delays; rules, PABs, watchdogs and the inputs don't
+        follow. Experimental: NBUS came with firmware 5.4.0, which isn't released yet.
 
         Full documentation: `NETIODevice.set_nbus_device_order`.
         """
@@ -983,9 +983,9 @@ class Nbus(_Group):
 
     def set_device_group(self, device_sn: str, group_id: int) -> None:
         """
-        Puts every output of a client into an output group of the master, or takes them out of every group with 0
-        (groupId in outputs.get_data()). The client's own groups stay. Experimental: NBUS came with firmware 5.4.0,
-        which isn't released yet.
+        Puts every output of a listed device, a client or the master itself, into an output group of the master, or
+        takes them out of every group with 0 (groupId in outputs.get_data()). A client's own groups stay. Experimental:
+        NBUS came with firmware 5.4.0, which isn't released yet.
 
         Full documentation: `NETIODevice.set_nbus_device_group`.
         """
