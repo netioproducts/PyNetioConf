@@ -4,7 +4,6 @@ and picks the device class for it.
 """
 
 import logging
-import re
 import ssl
 from dataclasses import dataclass
 from time import sleep
@@ -14,6 +13,7 @@ from ..constants import WS_DEFAULT_TIMEOUT
 from ..exceptions import AuthError, CommunicationError, InvalidParameterValueError
 from ..netio_device import NETIODevice
 from . import ws_api
+from .firmware_version import Version, parse_version
 from .ws_transport import Connection, connect_device
 
 if TYPE_CHECKING:
@@ -42,9 +42,6 @@ class DeviceFlags(TypedDict):
 
 logger = logging.getLogger(__name__)
 
-# A firmware version as major, minor, patch
-Version = tuple[int, int, int]
-VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 # What a device counts as when the WebSocket connection or the login fails, and when its HELO message has a version
 # that can't be read: firmware 4.x, over the HTTP JSON API
 FALLBACK_VERSION: Version = (4, 0, 0)
@@ -284,14 +281,6 @@ def _try_connect_websocket(
     return ws
 
 
-def _parse_version(text: str) -> Version | None:
-    """Returns the first major.minor.patch in a firmware version string, None when it has none."""
-    match = VERSION.search(text)
-    if match is None:
-        return None
-    return int(match.group(1)), int(match.group(2)), int(match.group(3))
-
-
 def _read_version(
     connection: Connection, hello_response: dict[str, Any], host: str, request_id: int
 ) -> tuple[Version, int]:
@@ -304,7 +293,7 @@ def _read_version(
     except KeyError:
         logger.debug("Version not found in HELO message, fetching from system/info instead")
         system_info = ws_api.device_init_request(connection, request_id, "SUBSCRIBE", host, "system/info")
-        version = _parse_version(system_info["data"]["fwVersion"])
+        version = parse_version(system_info["data"]["fwVersion"])
         if version is None:
             logger.warning(
                 f"WebSocket on {host} is connected but version couldn't be verified, defaulting to 5beta firmware"
@@ -312,7 +301,7 @@ def _read_version(
             version = BETA_VERSION
         # The SUBSCRIBE and its UNSUBSCRIBE
         return version, request_id + 2
-    version = _parse_version(hello_version)
+    version = parse_version(hello_version)
     return (FALLBACK_VERSION if version is None else version), request_id
 
 

@@ -48,6 +48,7 @@ from ..exceptions import (
 from ..netio_device import NETIODevice
 from ..NetioManager import NetioManager
 from . import esp_api
+from .firmware_version import parse_version
 
 
 class ESPDevice(NETIODevice):
@@ -85,6 +86,11 @@ class ESPDevice(NETIODevice):
         self.supported_features = self.get_features()
         self.output_count: int = self.supported_features["outputCount"]
         self.user_permissions = self.get_current_user()["privileges"]
+        # The version as the device reports it, such as "4.0.5"; version stays (0, 0, 0) without a major.minor.patch
+        self.fw_version = self.get_version()
+        reported = parse_version(self.fw_version)
+        if reported is not None:
+            self.version = reported
         if keep_alive:
             self._ka_thread = threading.Timer(120, self._keep_alive)
             self._ka_thread.daemon = True

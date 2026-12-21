@@ -35,4 +35,3 @@ class ESP300Device(ESP200Device):
             use_https=use_https,
             port=port,
         )
-        self.fw_version = self.get_version()
