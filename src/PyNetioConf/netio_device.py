@@ -919,13 +919,44 @@ class NETIODevice(ABC):
     @abstractmethod
     def has_nbus(self) -> bool:
         """
-        Checks whether the device has NBUS: firmware 5.4.0 or newer, and a device made with it. Experimental: NBUS
-        came with firmware 5.4.0, which isn't released yet.
+        Checks whether the device has NBUS: firmware 5.4.0 or newer, a device made with it, and a hardware detection
+        that found the line, as the web interface decides. Experimental: NBUS came with firmware 5.4.0, which isn't
+        released yet.
 
         Returns
         -------
         bool
-            True when the device has NBUS, False otherwise.
+            True when the device has NBUS and its last hardware detection found the line (nbusSupport in
+            system.get_info()), False otherwise, also before a detection has answered: nbus.detect_hardware() asks for
+            one.
+        """
+        pass
+
+    @abstractmethod
+    def detect_nbus_hardware(self) -> bool | None:
+        """
+        Asks the device to detect whether its line input carries an NBUS line, and returns the answer it keeps.
+        Experimental: NBUS came with firmware 5.4.0, which isn't released yet.
+
+        The device answers the request at once and stores the result a few seconds later, so the method waits
+        NBUS_HWDETECT_WAIT (4) seconds and then reads nbusSupport from system.get_info(). The answer is kept, also
+        through a load of the defaults: after one that doesn't find the line, NBUS can't be enabled until a detection
+        finds it. While the detection runs, have only the NBUS line on the line input (nbusLineInput in
+        system.get_info()), nothing else such as a temperature sensor, and a line's master running it.
+
+        Returns
+        -------
+        bool | None
+            True when the device has found the line, False when its last detection didn't, None while no detection has
+            answered.
+
+        Raises
+        ------
+        DeviceError
+            The device refused the detection: NBUS is enabled on it, an installation by button or a discover's call
+            runs on the line, or another detection runs.
+        FeatureNotSupported
+            The firmware is older than 5.4.0.
         """
         pass
 
@@ -955,7 +986,9 @@ class NETIODevice(ABC):
 
         Every call restarts the device's NBUS, which applies the role, and saves the settings, without restarting the
         device. Enabled, the line runs at full speed; disabled, the device only listens for an installation, and a
-        master drops the requests to its clients' outputs until it restarts.
+        master drops the requests to its clients' outputs until it restarts. The device takes an enable only once its
+        hardware detection has found the line, and otherwise sets NBUS back to disabled, so an enable is refused
+        before sending until then (nbus.detect_hardware()). A disable is always sent.
 
         Parameters
         ----------
@@ -969,29 +1002,35 @@ class NETIODevice(ABC):
         InvalidParameterValueError
             enabled isn't a bool, or the role isn't one of NbusRole.
         FeatureNotSupported
-            The firmware is older than 5.4.0, or the device has no NBUS.
+            The firmware is older than 5.4.0, or the device has no NBUS. Also with enabled True while nbusSupport in
+            system.get_info() isn't True: no hardware detection has answered yet, or the last didn't find the line.
+            Nothing is sent.
         """
         pass
 
     @abstractmethod
     def discover_nbus_devices(self, timeout: float = NBUS_DISCOVER_TIMEOUT) -> list[dict[str, Any]]:
         """
-        Searches the line for devices, adds the new ones to the device list with their outputs and inputs, and waits
-        until they have reported them. Every device found becomes an enabled slave of this master, so don't discover
-        on a line with devices that aren't to be its clients. Experimental: NBUS came with firmware 5.4.0, which isn't
-        released yet.
+        Calls the devices with NBUS disabled onto the line, searches the line for devices, adds the new ones to the
+        device list with their outputs and inputs, and waits until they have reported them. Every device found becomes
+        an enabled slave of this master, one with NBUS disabled that heard the call too, so don't discover on a line
+        with devices that aren't to be its clients. Experimental: NBUS came with firmware 5.4.0, which isn't released
+        yet.
 
-        A master searches at full speed and finds only devices with NBUS enabled: set a
-        line up by enabling each client as a slave, then this device as a master, and discover a few seconds later.
-        A listed device that doesn't answer stays listed as Offline without its outputs and inputs; the first new
-        device takes its place and its output ids. Requests to the clients' outputs are dropped while the search runs.
+        The call takes a few seconds, 10 at most. Meanwhile the master lists its clients Offline and refuses switching
+        their outputs and a second discover. A device whose hardware detection didn't find the line doesn't hear the
+        call (nbus.detect_hardware()). Nothing marks the end of the call or of the search, so the method waits
+        NBUS_DISCOVER_CALL (5) seconds, reads the list again while a client is Offline, up to NBUS_DISCOVER_CALL_LIMIT
+        (12) seconds after the request, waits NBUS_DISCOVER_SEARCH (2) seconds after the last read that found one, and
+        then until the devices found have reported their outputs. A listed device that doesn't answer stays listed as
+        Offline without its outputs and inputs; the first new device takes its place and its output ids.
 
         Parameters
         ----------
         timeout : float
-            Seconds to wait for the devices found to report their outputs, NBUS_DISCOVER_TIMEOUT (35) by default. The
-            device saves the line when they have, or after 30 s. A device still without outputs then is logged as a
-            warning.
+            The most seconds the method waits, NBUS_DISCOVER_TIMEOUT (35) by default. The device saves the line when
+            the devices found have reported their outputs, or after 30 s. A device still without outputs then is
+            logged as a warning.
 
         Returns
         -------
@@ -1005,8 +1044,8 @@ class NETIODevice(ABC):
         ProtocolNotEnabled
             NBUS isn't enabled on the device as master. A discover from a slave would take the line over.
         DeviceError
-            The device refused the discover: while an installation by button runs on the line, or when the master
-            can't take the request.
+            The device refused the discover: while an installation by button runs on the line, while an earlier
+            discover still calls the devices onto it, or when the master can't take the request.
         FeatureNotSupported
             The firmware is older than 5.4.0, or the device has no NBUS.
         """
@@ -1219,8 +1258,8 @@ class NETIODevice(ABC):
         dns_server : str | None
             The DNS server's address.
         hostname : str | None
-            The device's name on the network. Firmware 5.x takes the hostname from the device name, so there it is
-            ignored with a warning: change it with system.rename().
+            The device's name on the network, set on firmware 2.x to 4.x only. Firmware 5.x has no setting for it and
+            ignores it with a warning; from 5.4.0 the hostname follows the device name, set with system.rename().
 
         Raises
         ------
@@ -1321,7 +1360,9 @@ class NETIODevice(ABC):
     @abstractmethod
     def rename_device(self, device_name: str) -> None:
         """
-        Renames the device. On 5.x the device's hostname on the network follows its name.
+        Renames the device. From firmware 5.4.0 the hostname follows the device name: spaces become hyphens, only ASCII
+        letters, digits, '-' and '_' are kept, at most 32 characters; a name with nothing usable leaves the hostname as
+        it was.
 
         Parameters
         ----------
@@ -1409,7 +1450,9 @@ class NETIODevice(ABC):
         -------
         dict[str, Any]
             The device's system/info on 5.x, with fwVersion, fwRevision, deviceSN, outputCount, inputCount,
-            wifiSupport and ethSupport among its fields.
+            wifiSupport and ethSupport among its fields. From 5.4.0 also nbusSupport, True or False as the last NBUS
+            hardware detection found the line or not, None before one has answered (nbus.detect_hardware()), and
+            nbusLineInput, the input an NBUS line runs on.
         """
         pass
 

@@ -49,15 +49,20 @@ Changes up to 0.2.0 are in [CHANGELOG.txt](CHANGELOG.txt), in an older format.
   firmware 5.4.0 is released: the first call of each warns with
   `experimental.ExperimentalWarning`, and the methods may change or go. Older firmware raises `FeatureNotSupported`.
   `export_config()` includes the groups as `outGroups` on 5.4.0 and newer.
-- NBUS, on firmware 5.4.0 and newer: `has_nbus()`, `get_nbus_settings()`, `set_nbus_settings(enabled, role)` with an
-  `NbusRole` from `constants`, `discover_nbus_devices(timeout)`, `get_nbus_devices()`, `delete_nbus_device(device_sn)`,
-  `locate_nbus_device(device_sn)`, `set_nbus_device_order(device_sns)`, `set_nbus_device_group(device_sn, group_id)`,
-  which puts every output of a listed device into an output group and raises `DeviceError` (`ConfigNotApplied`) when
-  they aren't in it within 2 s, and `get_nbus_mapping()`. `get_nbus_devices()` lists the master itself first, then its
-  clients, each with the master's ids of its outputs. The delete, the locate and the order take the clients and raise
+- NBUS, on firmware 5.4.0 and newer: `has_nbus()`, `detect_nbus_hardware()`, `get_nbus_settings()`,
+  `set_nbus_settings(enabled, role)` with an `NbusRole` from `constants`, `discover_nbus_devices(timeout)`,
+  `get_nbus_devices()`, `delete_nbus_device(device_sn)`, `locate_nbus_device(device_sn)`,
+  `set_nbus_device_order(device_sns)`, `set_nbus_device_group(device_sn, group_id)`, which puts every output of a
+  listed device into an output group and raises `DeviceError` (`ConfigNotApplied`) when they aren't in it within 2 s,
+  and `get_nbus_mapping()`. `get_nbus_devices()` lists the master itself first, then its clients, each with the
+  master's ids of its outputs. The delete, the locate and the order take the clients and raise
   `InvalidParameterValueError` for the device's own serial number; `set_nbus_device_group()` takes it too, for the
-  master's own outputs. A serial number is taken in any case. Experimental until firmware 5.4.0 is released, like the
-  output groups. `has_nbus()` returns `False` on older firmware, where the other NBUS methods raise
+  master's own outputs. A serial number is taken in any case. `discover_nbus_devices()` waits past the call the device
+  makes first to the devices with NBUS disabled, which join the line as its slaves, and `timeout` bounds the whole
+  wait. `detect_nbus_hardware()` asks for the NBUS hardware detection and returns the answer the device keeps, also
+  `nbusSupport` in `get_system_info()`; `set_nbus_settings(enabled=True)` raises `FeatureNotSupported` before sending
+  while that answer isn't `True`, and `has_nbus()` is `True` only when it is. Experimental until firmware 5.4.0 is
+  released, like the output groups. `has_nbus()` returns `False` on older firmware, where the other NBUS methods raise
   `FeatureNotSupported`, and on a 5.4.0 device without NBUS, where the settings and the discover raise it.
 - On an NBUS master, the output methods take the clients' outputs, and `set_outputs_unified()` switches them too; the
   input methods take the clients' inputs. `output_count` and `input_count` stay the device's own. An output that has
@@ -264,6 +269,9 @@ Changes up to 0.2.0 are in [CHANGELOG.txt](CHANGELOG.txt), in an older format.
   `UnicodeEncodeError` for text outside that encoding.
 - `set_netio_push_api_state()` raises `InvalidParameterValueError` for a `push_protocol` that isn't a string, as
   documented, instead of `AttributeError`.
+- The warning of `set_wifi_static_address(hostname=...)` and the documentation of `hostname` and `rename_device()`
+  said that the hostname follows the device name on every 5.x firmware. It does from 5.4.0; firmware 5.x has no
+  setting for it.
 
 ## [0.3.1] - 2026-10-15
 

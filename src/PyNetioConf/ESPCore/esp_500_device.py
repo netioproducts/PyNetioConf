@@ -2332,8 +2332,8 @@ class ESP500Device(NETIODevice):
         self.logger.debug(f"Setting Wi-Fi static address on device {self.host}")
         if hostname is not None:
             self.logger.warning(
-                f"The host name of device {self.host} is taken from the device name "
-                "on firmware 5.1.0 and newer and was not changed, use system.rename() to change it"
+                f"Device {self.host}: hostname was ignored, firmware 5.x has no setting for it. From firmware 5.4.0 "
+                "the hostname follows the device name: change it with system.rename()"
             )
         netwifi_res = ws_api.send_request(self, ws_type, ws_topic)
         netwifi_data = self._require_config(netwifi_res.get("data", {}), "Wi-Fi network")
@@ -3026,6 +3026,10 @@ class ESP500Device(NETIODevice):
     def has_nbus(self) -> bool:
         self.logger.debug(f"Checking for NBUS on device {self.host}, its firmware has none")
         return False
+
+    @override
+    def detect_nbus_hardware(self) -> bool | None:
+        raise FeatureNotSupported("NBUS is only supported on firmware 5.4.0 and newer.")
 
     @override
     def get_nbus_settings(self) -> dict[str, Any]:

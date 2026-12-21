@@ -70,6 +70,7 @@ GROUPED: dict[str, str] = {
     "reset_output_consumption_counter": "measurement.reset_output_counter",
     "reset_global_consumption_counter": "measurement.reset_global_counter",
     "has_nbus": "nbus.supported",
+    "detect_nbus_hardware": "nbus.detect_hardware",
     "get_nbus_settings": "nbus.get_settings",
     "set_nbus_settings": "nbus.set_settings",
     "discover_nbus_devices": "nbus.discover",
@@ -906,12 +907,22 @@ class Nbus(_Group):
 
     def supported(self) -> bool:
         """
-        Checks whether the device has NBUS: firmware 5.4.0 or newer, and a device made with it. Experimental: NBUS
-        came with firmware 5.4.0, which isn't released yet.
+        Checks whether the device has NBUS: firmware 5.4.0 or newer, a device made with it, and a hardware detection
+        that found the line, as the web interface decides. Experimental: NBUS came with firmware 5.4.0, which isn't
+        released yet.
 
         Full documentation: `NETIODevice.has_nbus`.
         """
         return self._device.has_nbus()
+
+    def detect_hardware(self) -> bool | None:
+        """
+        Asks the device to detect whether its line input carries an NBUS line, and returns the answer it keeps.
+        Experimental: NBUS came with firmware 5.4.0, which isn't released yet.
+
+        Full documentation: `NETIODevice.detect_nbus_hardware`.
+        """
+        return self._device.detect_nbus_hardware()
 
     def get_settings(self) -> dict[str, Any]:
         """
@@ -934,10 +945,11 @@ class Nbus(_Group):
 
     def discover(self, timeout: float = NBUS_DISCOVER_TIMEOUT) -> list[dict[str, Any]]:
         """
-        Searches the line for devices, adds the new ones to the device list with their outputs and inputs, and waits
-        until they have reported them. Every device found becomes an enabled slave of this master, so don't discover
-        on a line with devices that aren't to be its clients. Experimental: NBUS came with firmware 5.4.0, which isn't
-        released yet.
+        Calls the devices with NBUS disabled onto the line, searches the line for devices, adds the new ones to the
+        device list with their outputs and inputs, and waits until they have reported them. Every device found becomes
+        an enabled slave of this master, one with NBUS disabled that heard the call too, so don't discover on a line
+        with devices that aren't to be its clients. Experimental: NBUS came with firmware 5.4.0, which isn't released
+        yet.
 
         Full documentation: `NETIODevice.discover_nbus_devices`.
         """
@@ -1571,7 +1583,9 @@ class System(_Group):
 
     def rename(self, device_name: str) -> None:
         """
-        Renames the device. On 5.x the device's hostname on the network follows its name.
+        Renames the device. From firmware 5.4.0 the hostname follows the device name: spaces become hyphens, only ASCII
+        letters, digits, '-' and '_' are kept, at most 32 characters; a name with nothing usable leaves the hostname as
+        it was.
 
         Full documentation: `NETIODevice.rename_device`.
         """

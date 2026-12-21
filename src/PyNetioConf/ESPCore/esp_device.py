@@ -1521,6 +1521,10 @@ class ESPDevice(NETIODevice):
         return False
 
     @override
+    def detect_nbus_hardware(self) -> bool | None:
+        raise FeatureNotSupported("NBUS is only supported on firmware 5.4.0 and newer.")
+
+    @override
     def get_nbus_settings(self) -> dict[str, Any]:
         raise FeatureNotSupported("NBUS is only supported on firmware 5.4.0 and newer.")
 

@@ -22,12 +22,15 @@ from ..constants import (
     DEFAULT_KEEP_ALIVE_QUEUE_LEN,
     DEFAULT_REQUEST_QUEUE_LEN,
     EVENT_QUEUE_LEN,
+    NBUS_DISCOVER_CALL,
+    NBUS_DISCOVER_CALL_LIMIT,
     NBUS_DISCOVER_INTERVAL,
     NBUS_DISCOVER_SAVE,
     NBUS_DISCOVER_SEARCH,
     NBUS_DISCOVER_TIMEOUT,
     NBUS_GROUP_INTERVAL,
     NBUS_GROUP_SETTLE,
+    NBUS_HWDETECT_WAIT,
     OUTPUT_GROUP_COUNT,
     OUTPUT_POWER_UP_INTERVAL_MIN,
     OUTPUT_RESET_DELAY_MIN,
@@ -500,7 +503,36 @@ class ESP540Device(ESP530Device):
             self.get_nbus_settings()
         except FeatureNotSupported:
             return False
-        return True
+        # As the web interface decides: NBUS only once a hardware detection has found the line
+        return self.get_system_info()["nbusSupport"] is True
+
+    @override
+    @experimental("NBUS", "5.4.0")
+    def detect_nbus_hardware(self) -> bool | None:
+        ws_type = "SET"
+        ws_topic = "nbus/hwdetect"
+
+        self.logger.debug(f"Detecting the NBUS hardware on device {self.host}")
+        _ = ws_api.send_request(self, ws_type, ws_topic)
+        # The device answers at once and stores the result a few seconds later, only when it changed
+        sleep(NBUS_HWDETECT_WAIT)
+        return self.get_system_info()["nbusSupport"]
+
+    def _require_nbus_hardware(self) -> None:
+        """
+        Raises FeatureNotSupported unless the device's last NBUS hardware detection found the line: otherwise the device
+        answers an enable of NBUS OK and sets it back to disabled.
+        """
+        support = self.get_system_info()["nbusSupport"]
+        if support is True:
+            return
+        if support is None:
+            reason = "no hardware detection has answered yet"
+        else:
+            reason = "its last hardware detection didn't find the line"
+        raise FeatureNotSupported(
+            f"Device {self.host} can't enable NBUS: {reason}. nbus.detect_hardware() asks for a detection."
+        )
 
     @override
     @experimental("NBUS", "5.4.0")
@@ -528,6 +560,8 @@ class ESP540Device(ESP530Device):
 
         self.logger.debug(f"Setting the NBUS settings on device {self.host}")
         current = self.get_nbus_settings()
+        if enabled is True:
+            self._require_nbus_hardware()
         # A SET with enabled restarts the device's NBUS, which applies the role. maxOutputCount goes back as read
         ws_data = {
             "enabled": _value_or_current(enabled, current, "enabled"),
@@ -553,10 +587,11 @@ class ESP540Device(ESP530Device):
 
         self.logger.debug(f"Discovering the NBUS devices on device {self.host}")
         _ = ws_api.send_request(self, ws_type, ws_topic)
-        # The reply comes at once and nothing marks the end of the search. The devices found get their outputs when
-        # they report, and the device saves the line once every Online one has
+        # The reply comes at once and nothing marks the end of the call or of the search. The devices found get their
+        # outputs when they report, and the device saves the line once every Online one has
         start = perf_counter()
-        sleep(min(NBUS_DISCOVER_SEARCH, timeout))
+        sleep(min(NBUS_DISCOVER_CALL, timeout))
+        self._wait_past_nbus_call(start, timeout)
         while True:
             # Forgotten at every round, so a list read while the search ran doesn't stay
             self._forget_listed()
@@ -581,6 +616,33 @@ class ESP540Device(ESP530Device):
                 )
                 return devices
             sleep(NBUS_DISCOVER_INTERVAL)
+
+    def _wait_past_nbus_call(self, start: float, timeout: float) -> None:
+        """
+        Reads the device list while it has a client Offline, which may be one the discover's call took off the line,
+        until NBUS_DISCOVER_CALL_LIMIT after start, then waits NBUS_DISCOVER_SEARCH after the last read that found one;
+        all of it within timeout after start.
+        """
+        limit = min(NBUS_DISCOVER_CALL_LIMIT, timeout)
+        last_offline: float | None = None
+        while perf_counter() - start < limit:
+            self._forget_listed()
+            if not self._offline_nbus_clients():
+                break
+            last_offline = perf_counter()
+            sleep(NBUS_DISCOVER_INTERVAL)
+        if last_offline is None:
+            return
+        search_end = min(last_offline + NBUS_DISCOVER_SEARCH, start + timeout)
+        sleep(max(0.0, search_end - perf_counter()))
+
+    def _offline_nbus_clients(self) -> list[str]:
+        """Returns the deviceSNs of the clients the device lists Offline."""
+        return [
+            str(device["deviceSN"])
+            for device in self.get_nbus_devices()
+            if not self._is_own_sn(str(device["deviceSN"])) and device["status"] == "Offline"
+        ]
 
     @override
     @experimental("NBUS", "5.4.0")

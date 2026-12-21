@@ -176,11 +176,20 @@ DEVICE_TIME_MAX = 4294967295  # The latest time the device takes, its local time
 # How long nbus.discover() waits by default for the devices found to report. The device saves the line once they
 # have, or after 30 s
 NBUS_DISCOVER_TIMEOUT = 35
-NBUS_DISCOVER_SEARCH = 2  # Wait before the first read of the devices found, for the search, which takes under 1 s
+# Wait before the first read of the devices found: past the call of the devices with NBUS disabled, about 2.6 s, and
+# the start of the discover that follows it
+NBUS_DISCOVER_CALL = 5
+# Seconds after the request until which a client listed Offline may be one the call took off the line: the call takes
+# 10 s at most, then the discover
+NBUS_DISCOVER_CALL_LIMIT = 12
+NBUS_DISCOVER_SEARCH = 2  # Wait after the last read within NBUS_DISCOVER_CALL_LIMIT that found a client Offline
 NBUS_DISCOVER_INTERVAL = 1  # Time between two reads of nbus/devices while waiting
 NBUS_DISCOVER_SAVE = 1  # Time for the device to save the line once the devices have reported
 NBUS_GROUP_SETTLE = 2  # How long nbus.set_device_group() waits for the outputs' groups to follow the device's answer
 NBUS_GROUP_INTERVAL = 0.2  # Time between two reads of the outputs' groups while waiting
+# Seconds nbus.detect_hardware() waits for the answer: the device answers the request at once and stores the result
+# about 3 s later
+NBUS_HWDETECT_WAIT = 4
 
 # WebSocket 5.0.0+ communication constants
 DEFAULT_REQUEST_QUEUE_LEN = 256  # Replies kept per device, the oldest dropped first
