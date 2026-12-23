@@ -212,6 +212,11 @@ Changes up to 0.2.0 are in [CHANGELOG.txt](CHANGELOG.txt), in an older format.
 
 - `device.version` holds the firmware version on devices with firmware 2.x to 5.0.x as well, such as `(4, 0, 5)`. It
   was `(0, 0, 0)` there.
+- On firmware 2.x to 5.0.x a request sent on an expired session, such as the first one after the device restarted, is
+  answered after the new login. It raised `KeyError`, or passed the device's error off as an answer; an error in the
+  repeated request's answer raises `CommunicationError` now.
+- On firmware 2.x to 5.0.x `logout()` sends nothing without a session. It logged in again, and the program's end did so
+  for every device object it had logged out, which left sessions open on the device.
 - HTTPS connections offer `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` by default; it was missing from the default cipher
   suites.
 - `ssl_context=None` uses the TLS settings built from the other `ssl_*` arguments, as when it isn't given.

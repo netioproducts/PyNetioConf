@@ -167,10 +167,13 @@ def send_request(
         if response.json()["errors"][0]["code"] == SESSION_EXPIRED:
             logger.info("Session expired, logging in again")
             fw_object.login(fw_object.username, fw_object.password)
+            json_payload["sessionId"] = fw_object.session_id
             logger.debug(f"Sending request to {netio_host} with payload {json_payload}")
             response = session.post(
                 url=netio_host, data=json_body(json_payload), headers=JSON_HEADERS, timeout=timeout, verify=False
             )
+            if "errors" in response.json():
+                raise CommunicationError("Error in response: " + response.json()["errors"][0]["message"])
         else:
             raise CommunicationError("Error in response: " + response.json()["errors"][0]["message"])
 

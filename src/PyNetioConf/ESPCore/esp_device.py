@@ -122,7 +122,7 @@ class ESPDevice(NETIODevice):
     def logout(self) -> None:
         if self.session_id == "":
             self.logger.debug(f"Device {self.host} is not logged in, ignoring logout request.")
-            pass
+            return
         esp_api.send_request(self, "logout", {})
         self.session_id = ""
         self.logger.debug(f"Logged out of device {self.host}")
@@ -445,6 +445,8 @@ class ESPDevice(NETIODevice):
                 f"Couldn't get the updated device instance for {self.host}, the device has no NetioManager to create it"
             )
         updated_instance = self.netio_manager.update_device(self)
+        # The restart ended this object's session, the new one has its own
+        self.session_id = ""
 
         return updated_instance
 
@@ -1323,8 +1325,7 @@ class ESPDevice(NETIODevice):
                 self.logger.debug("Disabled keep-alive thread.")
         except AttributeError:
             pass  # No keep-alive thread to stop
-        if self.session_id != "" or self.session_id != "TODO AUTH":
-            self.logout()
+        self.logout()
 
     # endregion
 
