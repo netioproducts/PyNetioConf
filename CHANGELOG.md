@@ -184,10 +184,11 @@ Changes up to 0.2.0 are in [CHANGELOG.txt](CHANGELOG.txt), in an older format.
   "Unable to reach host", and on firmware 5.1.x `ping()` logs at debug level instead of a warning at every call.
 - The device classes' constructors take `keep_alive`, `netio_manager`, `use_https` and `port` by keyword only, which
   breaks code that built a device object itself and not through `init_device()`.
-- `rules.delete()`, `pabs.delete()` and `watchdogs.delete()` return once the device no longer lists the element, two
-  seconds after its answer at the earliest, and raise `CommunicationError` when it still lists it after 5 s. The device
-  answers a delete before it removes the element, so a read right after one could still find it, and the firmware
-  doesn't handle a read while it removes the element.
+- `rules.delete()`, `pabs.delete()`, `watchdogs.delete()`, and on firmware 5.1.0 and newer `schedules.delete()` and
+  `schedules.delete_by_id()`, return once the device no longer lists the element, two seconds after its answer at the
+  earliest, and raise `CommunicationError` when it still lists it after 5 s. The device answers a delete before it
+  removes the element, so a read right after one could still find it, and the firmware doesn't handle a read while it
+  removes the element.
 
 ### Deprecated
 
@@ -217,6 +218,8 @@ Changes up to 0.2.0 are in [CHANGELOG.txt](CHANGELOG.txt), in an older format.
   repeated request's answer raises `CommunicationError` now.
 - On firmware 2.x to 5.0.x `logout()` sends nothing without a session. It logged in again, and the program's end did so
   for every device object it had logged out, which left sessions open on the device.
+- On firmware 2.x to 5.0.x `schedules.delete()` and `schedules.delete_by_id()` raise `CommunicationError` when the
+  delete fails. They returned as if it had succeeded, which breaks code that relied on that.
 - HTTPS connections offer `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` by default; it was missing from the default cipher
   suites.
 - `ssl_context=None` uses the TLS settings built from the other `ssl_*` arguments, as when it isn't given.

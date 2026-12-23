@@ -1221,6 +1221,7 @@ class ESPDevice(NETIODevice):
         except CommunicationError as e:
             if "Invalid parameter" in str(e):
                 raise ElementNotFound
+            raise
 
     def delete_schedule_by_name(self, schedule_name: str) -> None:
         schedule_id = self.get_schedule_id(schedule_name)

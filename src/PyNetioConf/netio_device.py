@@ -2861,7 +2861,7 @@ class NETIODevice(ABC):
     @abstractmethod
     def delete_schedule(self, schedule_id: int) -> None:
         """
-        Deletes a schedule by its id.
+        Deletes a schedule by its id. On firmware 5.1.0 and newer it returns once the device no longer lists it.
 
         Parameters
         ----------
@@ -2872,13 +2872,16 @@ class NETIODevice(ABC):
         ------
         ElementNotFound
             There is no schedule with this id.
+        CommunicationError
+            The delete failed on firmware 2.x to 5.0.x, or on firmware 5.1.0 and newer the device still lists the
+            schedule 5 s after it answered the delete.
         """
         pass
 
     @abstractmethod
     def delete_schedule_by_name(self, schedule_name: str) -> None:
         """
-        Deletes a schedule by its name.
+        Deletes a schedule by its name. On firmware 5.1.0 and newer it returns once the device no longer lists it.
 
         Parameters
         ----------
@@ -2889,6 +2892,9 @@ class NETIODevice(ABC):
         ------
         ElementNotFound
             There is no schedule of that name.
+        CommunicationError
+            The delete failed on firmware 2.x to 5.0.x, or on firmware 5.1.0 and newer the device still lists the
+            schedule 5 s after it answered the delete.
         """
 
     @abstractmethod

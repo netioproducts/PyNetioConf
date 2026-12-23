@@ -1273,7 +1273,7 @@ class Schedules(_Group):
 
     def delete(self, schedule_name: str) -> None:
         """
-        Deletes a schedule by its name.
+        Deletes a schedule by its name. On firmware 5.1.0 and newer it returns once the device no longer lists it.
 
         Full documentation: `NETIODevice.delete_schedule_by_name`.
         """
@@ -1281,7 +1281,7 @@ class Schedules(_Group):
 
     def delete_by_id(self, schedule_id: int) -> None:
         """
-        Deletes a schedule by its id.
+        Deletes a schedule by its id. On firmware 5.1.0 and newer it returns once the device no longer lists it.
 
         Full documentation: `NETIODevice.delete_schedule`.
         """

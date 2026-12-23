@@ -1226,8 +1226,8 @@ class ESP500Device(NETIODevice):
         listed: Callable[[], list[dict[str, Any]]],
     ) -> None:
         """
-        Sends the delete of a rule, PAB or watchdog that exists, and returns when the device neither lists it nor gives
-        it by name: it answers before it removes the element. The first read waits BLOCK_DELETE_SETTLE.
+        Sends the delete of a rule, PAB, watchdog or schedule that exists, and returns when the device neither lists it
+        nor gives it by name: it answers before it removes the element. The first read waits BLOCK_DELETE_SETTLE.
         """
         get(name)
         self.logger.debug(f"Attempting to delete {kind} {name} on device {self.host}.")
@@ -1519,17 +1519,7 @@ class ESP500Device(NETIODevice):
 
     @override
     def delete_schedule_by_name(self, schedule_name: str) -> None:
-        # Check for schedule existing, error out if it doesn't
-        try:
-            self.get_schedule_by_name(schedule_name)
-        except ElementNotFound:
-            raise ElementNotFound(f"Schedule {schedule_name} not found on device {self.host}")
-
-        topic = "schedules/delete"
-        ws_type = "SET"
-        ws_data = {"name": schedule_name}
-        self.logger.debug(f"Attempting to delete schedule {schedule_name} on device {self.host}.")
-        ws_api.send_request(self, ws_type, topic, ws_data)
+        self._delete_block("schedule", "schedules/delete", schedule_name, self.get_schedule_by_name, self.get_schedules)
 
     @override
     def delete_rule_by_name(self, name: str) -> None:
