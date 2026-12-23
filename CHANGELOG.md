@@ -8,6 +8,8 @@ Changes up to 0.2.0 are in [CHANGELOG.txt](CHANGELOG.txt), in an older format.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-24
+
 ### Added
 
 - `init_device()` takes a keyword `port`, for a device whose web server doesn't listen on port 80 (HTTP) or 443
@@ -187,8 +189,7 @@ Changes up to 0.2.0 are in [CHANGELOG.txt](CHANGELOG.txt), in an older format.
 - `rules.delete()`, `pabs.delete()`, `watchdogs.delete()`, and on firmware 5.1.0 and newer `schedules.delete()` and
   `schedules.delete_by_id()`, return once the device no longer lists the element, two seconds after its answer at the
   earliest, and raise `CommunicationError` when it still lists it after 5 s. The device answers a delete before it
-  removes the element, so a read right after one could still find it, and the firmware doesn't handle a read while it
-  removes the element.
+  removes the element, so a read right after one could still find it.
 
 ### Deprecated
 
@@ -272,7 +273,7 @@ Changes up to 0.2.0 are in [CHANGELOG.txt](CHANGELOG.txt), in an older format.
   bare WebSocket error. `update_firmware()` no longer ignores a failed upload.
 - Text outside ASCII is sent as UTF-8 everywhere. The configs of rules, PABs, watchdogs and MQTT-flex, the
   configuration import on 5.1.x and the JSON API of firmware 2.x to 4.x and the 5.0.x beta sent it as `\u` escapes,
-  which the firmware cuts off, and doesn't handle when about 150 more characters follow.
+  which the firmware cuts off.
 - `export_config(save_file)` writes the file as UTF-8. Where the system's default encoding is another, it raised
   `UnicodeEncodeError` for text outside that encoding.
 - `set_netio_push_api_state()` raises `InvalidParameterValueError` for a `push_protocol` that isn't a string, as
@@ -493,6 +494,7 @@ Changes up to 0.2.0 are in [CHANGELOG.txt](CHANGELOG.txt), in an older format.
 
 First public release, published to PyPI as a beta.
 
-[Unreleased]: https://github.com/netioproducts/PyNetioConf/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/netioproducts/PyNetioConf/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/netioproducts/PyNetioConf/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/netioproducts/PyNetioConf/compare/v0.3.0b1...v0.3.1
 [0.3.0b1]: https://github.com/netioproducts/PyNetioConf/releases/tag/v0.3.0b1

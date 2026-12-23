@@ -68,7 +68,8 @@ def _forget_loop() -> None:
     _loop_lock = threading.Lock()
 
 
-os.register_at_fork(after_in_child=_forget_loop)
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_forget_loop)
 
 
 def _event_loop() -> asyncio.AbstractEventLoop:

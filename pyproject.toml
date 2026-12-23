@@ -1,6 +1,6 @@
 [project]
 name = "PyNetioConf"
-version = "0.3.1"
+version = "0.4.0"
 requires-python = ">= 3.11"
 authors = [
     { name = "NETIO products a.s.", email = "support@netio.eu" }
@@ -41,7 +41,7 @@ Issues = "https://github.com/netioproducts/PyNetioConf/issues"
 Changelog = "https://github.com/netioproducts/PyNetioConf/blob/main/CHANGELOG.md"
 
 [build-system]
-requires = ["uv_build>=0.12.22,<0.13"]
+requires = ["uv_build>=0.13.10,<0.14"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]

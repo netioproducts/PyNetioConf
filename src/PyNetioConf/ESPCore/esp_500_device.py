@@ -1233,7 +1233,6 @@ class ESP500Device(NETIODevice):
         self.logger.debug(f"Attempting to delete {kind} {name} on device {self.host}.")
         _ = ws_api.send_request(self, "SET", topic, {"name": name})
         sent = perf_counter()
-        # A concession to the firmware, to go once it is fixed: it doesn't handle a read while it removes the element
         sleep(BLOCK_DELETE_SETTLE)
         while True:
             if all(item["name"] != name for item in listed()):
