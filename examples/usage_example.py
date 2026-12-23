@@ -1,47 +1,58 @@
-# Import NetioManager, this is all you need to do to start controlling devices
-from PyNetioConf import NetioManager
+"""
+Reads and switches outputs on three of NETIO's public demo devices.
 
-# To see the debug messages, uncomment the following lines
+The demo devices are shared, so other people switch their outputs too. Run it from the PyNetioConf folder with
+`uv run examples/usage_example.py`.
+"""
+
+# To see what PyNetioConf sends and receives, uncomment these lines. The DEBUG log can hold passwords and keys.
 # import logging
 # logging.basicConfig(level=logging.DEBUG)
 
-# Create a NetioManager instance
-demo_devices = NetioManager()
-# You can have multiple instances of NetioManager, each with its own list of connected devices
-# which get logged out if you drop the manager instance.
+import requests
 
-# local_devices = NetioManager()
-# local_device = local_devices.init_device("0.0.0.0", "admin", "admin")
+from PyNetioConf import NetioManager
+from PyNetioConf.exceptions import InvalidSocketIndex, ProtocolNotEnabled
 
-# Initialization of ESP devices and NETIO4 is the same, as is the api for controlling them
-demo_8qs = demo_devices.init_device("powerpdu-8qs.netio-products.com", "demo", "demo")
+# NETIO's public demo devices, which take the user demo with the password demo
+DEMO_USERNAME = "demo"
+DEMO_PASSWORD = "demo"
+DEMO_8QS_HOST = "powerpdu-8qs.netio-products.com"
+DEMO_4PS_HOST = "powerpdu-4ps.netio-products.com"
+DEMO_4PS_PORT = 22888
+DEMO_4C_HOST = "netio-4c.netio-products.com"
 
-# Features can be found in NETIODevice.py doc comments, before public realease I'll make an automated
-# documentation generator for the whole project.
+# The manager creates the device objects, one session per device and user
+manager = NetioManager()
 
-# See the socket states
-print(f"{demo_8qs.hostname} socket states {demo_8qs.get_output_states()}")
-demo_8qs.set_output(1, False)
-print(f"{demo_8qs.hostname} socket states {demo_8qs.get_output_states()}")
-demo_8qs.set_output(1, True)
-print(f"{demo_8qs.hostname} socket states {demo_8qs.get_output_states()}")
-# demo_8qs.set_output(0, True) # Using PyNetioConf out of bounds would throw an Exception
+demo_8qs = manager.init_device(DEMO_8QS_HOST, DEMO_USERNAME, DEMO_PASSWORD)
+print(f"{demo_8qs.host} output states: {demo_8qs.outputs.get_states()}")
+demo_8qs.outputs.set(1, False)
+print(f"{demo_8qs.host} output states: {demo_8qs.outputs.get_states()}")
+demo_8qs.outputs.set(1, True)
+print(f"{demo_8qs.host} output states: {demo_8qs.outputs.get_states()}")
 
-demo_4ps = demo_devices.init_device("powerpdu-4ps.netio-products.com:22888", "demo", "demo")
-demo_4ps.set_output(1, True)
+# An output the device doesn't have is refused before anything is sent
+try:
+    demo_8qs.outputs.set(0, True)
+except InvalidSocketIndex as error:
+    print(f"Refused: {error}")
 
-demo_4c = demo_devices.init_device("netio-4c.netio-products.com", "demo", "demo")
-demo_4c.set_output(1, True)
-demo_4c.set_outputs_unified(False)
-print(f"{demo_4c.hostname} socket states {demo_4c.get_output_states()}")
+# This device's web server listens on another port than 80
+demo_4ps = manager.init_device(DEMO_4PS_HOST, DEMO_USERNAME, DEMO_PASSWORD, port=DEMO_4PS_PORT)
+demo_4ps.outputs.set(1, True)
 
-# Devices throw exceptions when you try to set features that aren't supported
-# demo_8qs.get_wifi_settings() # Throws a FeatureNotSupported exception
+demo_4c = manager.init_device(DEMO_4C_HOST, DEMO_USERNAME, DEMO_PASSWORD)
+demo_4c.outputs.set(1, True)
+# Switches every output of the device
+demo_4c.outputs.set_unified(False)
+print(f"{demo_4c.host} output states: {demo_4c.outputs.get_states()}")
 
-# Safe way of getting json api data, if protocol is disabled an exception would be raised
-if demo_8qs.get_json_api_state()["enable"]:
-    print(demo_8qs.get_json(("", ""))["Agent"]["Time"])
+# PyNetioConf reads the JSON API on firmware older than 5.1.0 only, and only while the API is enabled on the device;
+# a read the device refuses or doesn't answer raises an exception of requests
+try:
+    print(demo_8qs.protocols.json.read(("", ""))["Agent"]["Time"])
+except (NotImplementedError, ProtocolNotEnabled, requests.RequestException) as error:
+    print(f"JSON API not read: {error!r}")
 
-# print(demo_8qs.get_xml(("", ""))) # Would throw an Exception as the xml is disabled on the demo unit
-
-# Function documentation can be found in NETIODevice.py docstrings.
+manager.logout_all()

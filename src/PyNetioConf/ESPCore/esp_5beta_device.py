@@ -8,17 +8,16 @@ from collections import deque
 from time import sleep
 from typing import Dict, List, Tuple
 
-import websocket
-
 from PyNetioConf.constants import (
     DEFAULT_KEEP_ALIVE_QUEUE_LEN,
     DEFAULT_REQUEST_QUEUE_LEN,
 )
 
 from .. import NetioManager
-from ..exceptions import CommunicationError
+from ..exceptions import CommunicationError, InvalidParameterValueError
 from . import esp_api, ws_api
 from .esp_400_device import ESP400Device
+from .ws_transport import Connection
 
 
 class ESP5BetaDevice(ESP400Device):
@@ -43,7 +42,7 @@ class ESP5BetaDevice(ESP400Device):
     ):
         self.use_https = use_https
         super().__init__(
-            host, username, password, sn_number, hostname, keep_alive, netio_manager
+            host, username, password, sn_number, hostname, keep_alive=keep_alive, netio_manager=netio_manager
         )
 
         # Backporting these to the beta so it can remain compatible with ws_api for as long as possible
@@ -56,21 +55,17 @@ class ESP5BetaDevice(ESP400Device):
         self._ssl_context.check_hostname = False
         self._ssl_context.verify_mode = ssl.CERT_NONE
         if self.use_https:
-            self.ws = websocket.create_connection(
-                f"wss://{host}/emweb", sslopt={"cert_reqs": ssl.CERT_NONE}
-            )
+            self.ws = Connection(f"wss://{host}/emweb", self._ssl_context)
         else:
-            self.ws = websocket.create_connection(f"ws://{host}/emweb")
+            self.ws = Connection(f"ws://{host}/emweb")
         self.ws_req_id = 0
         self._login_new(username, password)
 
     def _login_new(self, username: str, password: str, logout=False) -> str:
         if self.use_https:
-            self.ws = websocket.create_connection(
-                f"wss://{self.host}/emweb", sslopt={"cert_reqs": ssl.CERT_NONE}
-            )
+            self.ws = Connection(f"wss://{self.host}/emweb", self._ssl_context)
         else:
-            self.ws = websocket.create_connection(f"ws://{self.host}/emweb")
+            self.ws = Connection(f"ws://{self.host}/emweb")
         self.ws_req_id = 0
         hello_response = ws_api.send_request(self, "HELO")
 
@@ -83,6 +78,8 @@ class ESP5BetaDevice(ESP400Device):
         )
 
     def set_output(self, output_id: int, state: bool) -> None:
+        if not isinstance(state, bool):
+            raise InvalidParameterValueError(f"state has to be a bool, not {state!r}")
         self._check_socket_index(output_id)
         ws_api.send_request(
             self,

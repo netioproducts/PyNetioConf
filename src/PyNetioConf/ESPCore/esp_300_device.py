@@ -18,9 +18,20 @@ class ESP300Device(ESP200Device):
         password: str,
         sn_number: str,
         hostname: str,
+        *,
         keep_alive: bool = True,
         netio_manager: NetioManager | None = None,
         use_https: bool = False,
+        port: int | None = None,
     ):
-        super().__init__(host, username, password, sn_number, hostname, keep_alive, netio_manager, use_https)
-        self.fw_version = self.get_version()
+        super().__init__(
+            host,
+            username,
+            password,
+            sn_number,
+            hostname,
+            keep_alive=keep_alive,
+            netio_manager=netio_manager,
+            use_https=use_https,
+            port=port,
+        )

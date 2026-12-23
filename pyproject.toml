@@ -1,6 +1,6 @@
 [project]
 name = "PyNetioConf"
-version = "0.3.1"
+version = "0.4.0"
 requires-python = ">= 3.11"
 authors = [
     { name = "NETIO products a.s.", email = "support@netio.eu" }
@@ -9,7 +9,7 @@ maintainers = [
     { name = "Jakub Šperl", email = "jsperl@netio.eu" }
 ]
 
-description = "Universal module to control and configure all NETIO devices"
+description = "Control and configure NETIO power distribution devices (firmware 2.x-5.x)"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -28,10 +28,10 @@ classifiers = [
 ]
 
 dependencies = [
-    "websocket-client",
-    "requests",
-    "urllib3",
-    "typing-extensions>=4.4.0; python_version < '3.12'"
+    "requests>=2.34.2",
+    "urllib3>=2.8.0",
+    "typing-extensions>=4.4.0; python_version < '3.12'",
+    "websockets>=15",
 ]
 
 [project.urls]
@@ -41,10 +41,44 @@ Issues = "https://github.com/netioproducts/PyNetioConf/issues"
 Changelog = "https://github.com/netioproducts/PyNetioConf/blob/main/CHANGELOG.md"
 
 [build-system]
-requires = ["uv_build>=0.12.22,<0.13"]
+requires = ["uv_build>=0.13.10,<0.14"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
 module-name = "PyNetioConf"
 # uv_build does not read .gitignore; keep local-only folders out of builds made outside CI.
 source-exclude = [".venv", "devhelpers"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+# PLR1702 is a preview rule; no other preview rule is switched on
+preview = true
+explicit-preview-rules = true
+select = [
+    # Pyflakes, pycodestyle, isort, pyupgrade
+    "F", "E", "W", "I", "UP",
+    # Readability: complexity, branches, statements, nesting, unnamed numbers, an else after a return or raise,
+    # nested ifs that are one, an if-else that is one expression
+    "C901", "PLR0912", "PLR0915", "PLR1702", "PLR2004", "RET505", "RET506", "SIM102", "SIM108",
+]
+# Never removed automatically: unused imports and variables, a variable referenced before its assignment
+unfixable = ["F401", "F841", "F823"]
+ignore = ["F704", "F722"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-branches = 12
+max-statements = 50
+max-nested-blocks = 3
+
+# What the files had when the readability rules came; an entry goes when its file is clean, and none is added
+[tool.ruff.lint.per-file-ignores]
+"src/PyNetioConf/ESPCore/esp_500_device.py" = ["C901", "PLR0915"]
+"src/PyNetioConf/ESPCore/esp_520_device.py" = ["PLR0915"]
+"src/PyNetioConf/ESPCore/esp_540_device.py" = ["PLR0915"]
+"src/PyNetioConf/ESPCore/esp_device.py" = ["C901"]
+"src/PyNetioConf/ESPCore/ws_api.py" = ["PLR1702"]
